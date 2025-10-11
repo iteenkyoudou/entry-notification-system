@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>テスト用モックサーバー</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .info {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+        }
+        .status {
+            padding: 10px;
+            background: #d4edda;
+            color: #155724;
+            border-radius: 5px;
+            margin-bottom: 20px;
+        }
+        .links {
+            display: flex;
+            gap: 10px;
+        }
+        .btn {
+            padding: 10px 20px;
+            background: #667eea;
+            color: white;
+            text-decoration: none;
+            border-radius: 5px;
+            display: inline-block;
+        }
+        .btn:hover {
+            background: #5568d3;
+        }
+        h2 {
+            margin-top: 30px;
+        }
+        pre {
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 5px;
+            overflow-x: auto;
+        }
+        .log {
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 5px;
+            max-height: 400px;
+            overflow-y: auto;
+            font-family: monospace;
+            font-size: 12px;
+        }
+        .log-entry {
+            margin-bottom: 10px;
+            padding: 5px;
+            border-left: 3px solid #667eea;
+            padding-left: 10px;
+        }
+        .log-entry.post {
+            border-left-color: #28a745;
+        }
+        .log-entry.delete {
+            border-left-color: #dc3545;
+        }
+        .log-entry.email {
+            border-left-color: #ffc107;
+        }
+    </style>
+</head>
+<body>
+    <div class="info">
+        <h1>🧪 入室通知システム - テスト環境</h1>
+        <div class="status">
+            ✓ モックAPIサーバーが起動中（ブラウザ内で動作）
+        </div>
+
+        <div class="links">
+            <a href="public/admin.html" target="_blank" class="btn">管理画面を開く</a>
+            <a href="public/index.html" target="_blank" class="btn">生徒用画面を開く</a>
+        </div>
+
+        <h2>📊 テストデータ</h2>
+        <pre id="studentData"></pre>
+
+        <h2>📧 送信されたメール通知</h2>
+        <div id="emailLog" class="log"></div>
+
+        <h2>📝 APIログ</h2>
+        <div id="apiLog" class="log"></div>
+    </div>
+
+    <script>
+        // モックデータ
+        let students = [
+            {
+                id: 1,
+                name: '山田 太郎',
+                name_kana: 'やまだ たろう',
+                parent_name: '山田 花子',
+                parent_email: 'yamada@example.com',
+                created_at: new Date().toISOString()
+            },
+            {
+                id: 2,
+                name: '佐藤 花子',
+                name_kana: 'さとう はなこ',
+                parent_name: '佐藤 美咲',
+                parent_email: 'sato@example.com',
+                created_at: new Date().toISOString()
+            },
+            {
+                id: 3,
+                name: '鈴木 一郎',
+                name_kana: 'すずき いちろう',
+                parent_name: '鈴木 由美',
+                parent_email: 'suzuki@example.com',
+                created_at: new Date().toISOString()
+            },
+            {
+                id: 4,
+                name: '田中 美咲',
+                name_kana: 'たなか みさき',
+                parent_name: '田中 恵子',
+                parent_email: 'tanaka@example.com',
+                created_at: new Date().toISOString()
+            },
+            {
+                id: 5,
+                name: '伊藤 健太',
+                name_kana: 'いとう けんた',
+                parent_name: '伊藤 良子',
+                parent_email: 'ito@example.com',
+                created_at: new Date().toISOString()
+            }
+        ];
+
+        let entryLogs = [];
+        let nextId = 6;
+        let todayEntries = 0;
+
+        // データ表示を更新
+        function updateDisplay() {
+            document.getElementById('studentData').textContent =
+                JSON.stringify(students.map(s => ({
+                    id: s.id,
+                    name: s.name,
+                    name_kana: s.name_kana,
+                    parent_email: s.parent_email
+                })), null, 2);
+        }
+
+        // ログを追加
+        function addLog(method, path, data = null) {
+            const log = document.getElementById('apiLog');
+            const entry = document.createElement('div');
+            entry.className = `log-entry ${method.toLowerCase()}`;
+            entry.textContent = `${new Date().toLocaleTimeString()} ${method} ${path}`;
+            if (data) {
+                entry.textContent += ` - ${JSON.stringify(data)}`;
+            }
+            log.insertBefore(entry, log.firstChild);
+        }
+
+        // メール送信ログを追加
+        function addEmailLog(student) {
+            const log = document.getElementById('emailLog');
+            const entry = document.createElement('div');
+            entry.className = 'log-entry email';
+            entry.innerHTML = `
+                <strong>${new Date().toLocaleTimeString()}</strong><br>
+                宛先: ${student.parent_email} (${student.parent_name || '保護者'}様)<br>
+                件名: 【入室通知】${student.name}さんが入室しました
+            `;
+            log.insertBefore(entry, log.firstChild);
+        }
+
+        // モックAPIサーバー
+        window.mockAPI = {
+            // 生徒一覧取得
+            async getStudents() {
+                addLog('GET', '/students');
+                return { ok: true, json: async () => students };
+            },
+
+            // 生徒登録
+            async createStudent(data) {
+                addLog('POST', '/students', data);
+                const newStudent = {
+                    id: nextId++,
+                    ...data,
+                    created_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString()
+                };
+                students.push(newStudent);
+                updateDisplay();
+                return { ok: true, json: async () => ({ success: true }) };
+            },
+
+            // 生徒更新
+            async updateStudent(id, data) {
+                addLog('PUT', `/students/${id}`, data);
+                const index = students.findIndex(s => s.id === parseInt(id));
+                if (index !== -1) {
+                    students[index] = {
+                        ...students[index],
+                        ...data,
+                        updated_at: new Date().toISOString()
+                    };
+                    updateDisplay();
+                    return { ok: true, json: async () => ({ success: true }) };
+                }
+                return { ok: false };
+            },
+
+            // 生徒削除
+            async deleteStudent(id) {
+                addLog('DELETE', `/students/${id}`);
+                students = students.filter(s => s.id !== parseInt(id));
+                updateDisplay();
+                return { ok: true, json: async () => ({ success: true }) };
+            },
+
+            // 統計取得
+            async getStats() {
+                addLog('GET', '/stats');
+                return {
+                    ok: true,
+                    json: async () => ({
+                        total: students.length,
+                        today: todayEntries
+                    })
+                };
+            },
+
+            // 入室記録
+            async recordEntry(data) {
+                addLog('POST', '/entry', data);
+                const student = students.find(s => s.id === data.student_id);
+                if (!student) {
+                    return { ok: false };
+                }
+
+                entryLogs.push({
+                    student_id: data.student_id,
+                    entry_time: new Date().toISOString()
+                });
+                todayEntries++;
+
+                // メール送信をシミュレート
+                addEmailLog(student);
+
+                return { ok: true, json: async () => ({ success: true }) };
+            }
+        };
+
+        // fetchをインターセプト
+        const originalFetch = window.fetch;
+        window.fetch = async function(url, options = {}) {
+            // モックAPIのURLパターンをチェック
+            if (url.includes('YOUR_API_ENDPOINT_HERE') ||
+                url.includes('/students') ||
+                url.includes('/stats') ||
+                url.includes('/entry')) {
+
+                const method = options.method || 'GET';
+                const path = url.split('/').slice(-2).join('/');
+
+                if (method === 'GET' && path.includes('students')) {
+                    return mockAPI.getStudents();
+                }
+                if (method === 'POST' && path.includes('students') && !path.includes('entry')) {
+                    const data = JSON.parse(options.body);
+                    return mockAPI.createStudent(data);
+                }
+                if (method === 'PUT' && path.includes('students')) {
+                    const id = url.split('/').pop();
+                    const data = JSON.parse(options.body);
+                    return mockAPI.updateStudent(id, data);
+                }
+                if (method === 'DELETE' && path.includes('students')) {
+                    const id = url.split('/').pop();
+                    return mockAPI.deleteStudent(id);
+                }
+                if (method === 'GET' && path.includes('stats')) {
+                    return mockAPI.getStats();
+                }
+                if (method === 'POST' && path.includes('entry')) {
+                    const data = JSON.parse(options.body);
+                    return mockAPI.recordEntry(data);
+                }
+            }
+
+            // それ以外は通常のfetchを使用
+            return originalFetch(url, options);
+        };
+
+        // 初期表示
+        updateDisplay();
+        addLog('INFO', 'モックサーバー起動');
+    </script>
+</body>
+</html>

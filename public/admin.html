@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>生徒管理 - 入室通知システム</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: #f5f5f5;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        header {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 5px;
+        }
+
+        .subtitle {
+            color: #666;
+            font-size: 14px;
+        }
+
+        .card {
+            background: white;
+            padding: 25px;
+            border-radius: 10px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+        }
+
+        .form-group {
+            margin-bottom: 15px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 5px;
+            color: #333;
+            font-weight: 500;
+        }
+
+        input[type="text"],
+        input[type="email"],
+        input[type="date"] {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            font-size: 14px;
+        }
+
+        input[type="text"]:focus,
+        input[type="email"]:focus,
+        input[type="date"]:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .btn {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 500;
+            transition: all 0.3s;
+        }
+
+        .btn-primary {
+            background: #667eea;
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: #5568d3;
+        }
+
+        .btn-danger {
+            background: #dc3545;
+            color: white;
+        }
+
+        .btn-danger:hover {
+            background: #c82333;
+        }
+
+        .btn-secondary {
+            background: #6c757d;
+            color: white;
+        }
+
+        .btn-secondary:hover {
+            background: #5a6268;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #ddd;
+        }
+
+        th {
+            background: #f8f9fa;
+            font-weight: 600;
+            color: #333;
+        }
+
+        tr:hover {
+            background: #f8f9fa;
+        }
+
+        .actions {
+            display: flex;
+            gap: 10px;
+        }
+
+        .message {
+            padding: 12px;
+            border-radius: 5px;
+            margin-bottom: 15px;
+            display: none;
+        }
+
+        .message.success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .message.error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .search-box {
+            margin-bottom: 15px;
+        }
+
+        .search-box input {
+            max-width: 300px;
+        }
+
+        .stats {
+            display: flex;
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+
+        .stat-card {
+            flex: 1;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+
+        .stat-card h3 {
+            font-size: 14px;
+            opacity: 0.9;
+            margin-bottom: 5px;
+        }
+
+        .stat-card .number {
+            font-size: 32px;
+            font-weight: bold;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 40px;
+            color: #666;
+        }
+
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.5);
+            z-index: 1000;
+        }
+
+        .modal-content {
+            background: white;
+            max-width: 500px;
+            margin: 50px auto;
+            padding: 30px;
+            border-radius: 10px;
+        }
+
+        .modal-header {
+            margin-bottom: 20px;
+        }
+
+        .modal-header h2 {
+            margin-bottom: 5px;
+        }
+
+        .modal-footer {
+            margin-top: 20px;
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                    <h1>📚 生徒管理</h1>
+                    <p class="subtitle">入室通知システム - <span id="classroomName">-</span></p>
+                </div>
+                <button class="btn btn-secondary" onclick="logout()">ログアウト</button>
+            </div>
+        </header>
+
+        <div class="stats">
+            <div class="stat-card">
+                <h3>登録生徒数</h3>
+                <div class="number" id="totalStudents">0</div>
+            </div>
+            <div class="stat-card">
+                <h3>今日の入室</h3>
+                <div class="number" id="todayEntries">0</div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2 style="margin-bottom: 20px;">新しい生徒を登録</h2>
+            <div id="addMessage" class="message"></div>
+            <form id="addStudentForm">
+                <div class="form-group">
+                    <label for="studentName">生徒名 *</label>
+                    <input type="text" id="studentName" required placeholder="山田 太郎">
+                </div>
+                <div class="form-group">
+                    <label for="studentNameKana">ふりがな *</label>
+                    <input type="text" id="studentNameKana" required placeholder="やまだ たろう">
+                </div>
+                <div class="form-group">
+                    <label for="parentName">保護者名</label>
+                    <input type="text" id="parentName" placeholder="山田 花子">
+                </div>
+                <div class="form-group">
+                    <label for="parentEmail">メールアドレス *</label>
+                    <input type="email" id="parentEmail" required placeholder="parent@example.com">
+                </div>
+                <button type="submit" class="btn btn-primary">登録する</button>
+            </form>
+        </div>
+
+        <div class="card">
+            <h2 style="margin-bottom: 20px;">生徒一覧</h2>
+            <div id="listMessage" class="message"></div>
+
+            <div class="search-box">
+                <input type="text" id="searchInput" placeholder="生徒名で検索...">
+            </div>
+
+            <div id="studentsTable"></div>
+        </div>
+
+        <div class="card">
+            <h2 style="margin-bottom: 20px;">入室履歴（過去2年分）</h2>
+            <div id="historyMessage" class="message"></div>
+
+            <div style="display: flex; gap: 10px; margin-bottom: 15px; flex-wrap: wrap;">
+                <input type="date" id="startDate" style="max-width: 200px;" placeholder="開始日">
+                <input type="date" id="endDate" style="max-width: 200px;" placeholder="終了日">
+                <select id="studentFilter" style="max-width: 200px; padding: 10px; border: 1px solid #ddd; border-radius: 5px;">
+                    <option value="">すべての生徒</option>
+                </select>
+                <button class="btn btn-primary" onclick="loadHistory()">検索</button>
+                <button class="btn btn-secondary" onclick="clearFilters()">リセット</button>
+            </div>
+
+            <div id="historyTable"></div>
+        </div>
+    </div>
+
+    <!-- 編集モーダル -->
+    <div id="editModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>生徒情報を編集</h2>
+            </div>
+            <form id="editStudentForm">
+                <input type="hidden" id="editStudentId">
+                <div class="form-group">
+                    <label for="editStudentName">生徒名 *</label>
+                    <input type="text" id="editStudentName" required>
+                </div>
+                <div class="form-group">
+                    <label for="editStudentNameKana">ふりがな *</label>
+                    <input type="text" id="editStudentNameKana" required>
+                </div>
+                <div class="form-group">
+                    <label for="editParentName">保護者名</label>
+                    <input type="text" id="editParentName">
+                </div>
+                <div class="form-group">
+                    <label for="editParentEmail">メールアドレス *</label>
+                    <input type="email" id="editParentEmail" required>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="closeEditModal()">キャンセル</button>
+                    <button type="submit" class="btn btn-primary">更新する</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = 'https://entry-notification.entry-notify-system.workers.dev';
+        let students = [];
+
+        // 認証チェック
+        function checkAuth() {
+            const token = localStorage.getItem('token');
+            const classroom = localStorage.getItem('classroom');
+
+            if (!token || !classroom) {
+                window.location.href = 'login.html';
+                return false;
+            }
+
+            // 教室名を表示
+            try {
+                const classroomData = JSON.parse(classroom);
+                document.getElementById('classroomName').textContent = classroomData.name;
+            } catch (e) {
+                console.error('教室情報の読み込みエラー:', e);
+            }
+
+            return token;
+        }
+
+        // 認証ヘッダー付きでfetch
+        async function authFetch(url, options = {}) {
+            const token = localStorage.getItem('token');
+            if (!token) {
+                window.location.href = 'login.html';
+                throw new Error('認証が必要です');
+            }
+
+            const headers = {
+                ...options.headers,
+                'Authorization': `Bearer ${token}`,
+                'Content-Type': 'application/json'
+            };
+
+            const response = await fetch(url, { ...options, headers });
+
+            if (response.status === 401) {
+                // トークン期限切れ
+                localStorage.removeItem('token');
+                localStorage.removeItem('classroom');
+                window.location.href = 'login.html';
+                throw new Error('セッションが切れました');
+            }
+
+            return response;
+        }
+
+        // ログアウト
+        function logout() {
+            if (confirm('ログアウトしますか？')) {
+                localStorage.removeItem('token');
+                localStorage.removeItem('classroom');
+                window.location.href = 'login.html';
+            }
+        }
+
+        // ページ読み込み時
+        document.addEventListener('DOMContentLoaded', () => {
+            if (!checkAuth()) return;
+
+            loadStudents();
+            loadStats();
+            loadHistory();
+
+            // 検索機能
+            document.getElementById('searchInput').addEventListener('input', (e) => {
+                filterStudents(e.target.value);
+            });
+        });
+
+        // 新規登録
+        document.getElementById('addStudentForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            const data = {
+                name: document.getElementById('studentName').value,
+                name_kana: document.getElementById('studentNameKana').value,
+                parent_name: document.getElementById('parentName').value,
+                parent_email: document.getElementById('parentEmail').value
+            };
+
+            try {
+                const response = await authFetch(`${API_URL}/students`, {
+                    method: 'POST',
+                    body: JSON.stringify(data)
+                });
+
+                if (response.ok) {
+                    showMessage('addMessage', '生徒を登録しました', 'success');
+                    document.getElementById('addStudentForm').reset();
+                    loadStudents();
+                    loadStats();
+                } else {
+                    throw new Error('登録に失敗しました');
+                }
+            } catch (error) {
+                showMessage('addMessage', error.message, 'error');
+            }
+        });
+
+        // 生徒一覧を読み込み
+        async function loadStudents() {
+            try {
+                const response = await authFetch(`${API_URL}/students`);
+                students = await response.json();
+                renderStudentsTable(students);
+                updateStudentFilter();
+            } catch (error) {
+                console.error('読み込みエラー:', error);
+            }
+        }
+
+        // 生徒フィルターを更新
+        function updateStudentFilter() {
+            const select = document.getElementById('studentFilter');
+            select.innerHTML = '<option value="">すべての生徒</option>';
+            students.forEach(student => {
+                const option = document.createElement('option');
+                option.value = student.id;
+                option.textContent = `${student.name}（${student.name_kana}）`;
+                select.appendChild(option);
+            });
+        }
+
+        // 統計情報を読み込み
+        async function loadStats() {
+            try {
+                const response = await authFetch(`${API_URL}/stats`);
+                const stats = await response.json();
+                document.getElementById('totalStudents').textContent = stats.total || 0;
+                document.getElementById('todayEntries').textContent = stats.today || 0;
+            } catch (error) {
+                console.error('統計読み込みエラー:', error);
+            }
+        }
+
+        // テーブルを描画
+        function renderStudentsTable(data) {
+            const container = document.getElementById('studentsTable');
+
+            if (data.length === 0) {
+                container.innerHTML = '<div class="empty-state">登録されている生徒はまだいません</div>';
+                return;
+            }
+
+            let html = `
+                <table>
+                    <thead>
+                        <tr>
+                            <th>生徒名</th>
+                            <th>ふりがな</th>
+                            <th>保護者名</th>
+                            <th>メールアドレス</th>
+                            <th>登録日</th>
+                            <th>操作</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+            `;
+
+            data.forEach(student => {
+                html += `
+                    <tr>
+                        <td>${escapeHtml(student.name)}</td>
+                        <td>${escapeHtml(student.name_kana || '-')}</td>
+                        <td>${escapeHtml(student.parent_name || '-')}</td>
+                        <td>${escapeHtml(student.parent_email)}</td>
+                        <td>${new Date(student.created_at).toLocaleDateString('ja-JP')}</td>
+                        <td>
+                            <div class="actions">
+                                <button class="btn btn-primary" onclick="openEditModal(${student.id})">編集</button>
+                                <button class="btn btn-danger" onclick="deleteStudent(${student.id})">削除</button>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            });
+
+            html += '</tbody></table>';
+            container.innerHTML = html;
+        }
+
+        // 検索フィルター
+        function filterStudents(query) {
+            const filtered = students.filter(s =>
+                s.name.toLowerCase().includes(query.toLowerCase()) ||
+                (s.parent_name && s.parent_name.toLowerCase().includes(query.toLowerCase()))
+            );
+            renderStudentsTable(filtered);
+        }
+
+        // 編集モーダルを開く
+        function openEditModal(id) {
+            const student = students.find(s => s.id === id);
+            if (!student) return;
+
+            document.getElementById('editStudentId').value = student.id;
+            document.getElementById('editStudentName').value = student.name;
+            document.getElementById('editStudentNameKana').value = student.name_kana || '';
+            document.getElementById('editParentName').value = student.parent_name || '';
+            document.getElementById('editParentEmail').value = student.parent_email;
+            document.getElementById('editModal').style.display = 'block';
+        }
+
+        // 編集モーダルを閉じる
+        function closeEditModal() {
+            document.getElementById('editModal').style.display = 'none';
+        }
+
+        // 編集フォーム送信
+        document.getElementById('editStudentForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            const id = document.getElementById('editStudentId').value;
+            const data = {
+                name: document.getElementById('editStudentName').value,
+                name_kana: document.getElementById('editStudentNameKana').value,
+                parent_name: document.getElementById('editParentName').value,
+                parent_email: document.getElementById('editParentEmail').value
+            };
+
+            try {
+                const response = await authFetch(`${API_URL}/students/${id}`, {
+                    method: 'PUT',
+                    body: JSON.stringify(data)
+                });
+
+                if (response.ok) {
+                    showMessage('listMessage', '生徒情報を更新しました', 'success');
+                    closeEditModal();
+                    loadStudents();
+                } else {
+                    throw new Error('更新に失敗しました');
+                }
+            } catch (error) {
+                alert(error.message);
+            }
+        });
+
+        // 削除
+        async function deleteStudent(id) {
+            if (!confirm('この生徒を削除してもよろしいですか？')) return;
+
+            try {
+                const response = await authFetch(`${API_URL}/students/${id}`, {
+                    method: 'DELETE'
+                });
+
+                if (response.ok) {
+                    showMessage('listMessage', '生徒を削除しました', 'success');
+                    loadStudents();
+                    loadStats();
+                } else {
+                    throw new Error('削除に失敗しました');
+                }
+            } catch (error) {
+                showMessage('listMessage', error.message, 'error');
+            }
+        }
+
+        // メッセージ表示
+        function showMessage(elementId, message, type) {
+            const el = document.getElementById(elementId);
+            el.textContent = message;
+            el.className = `message ${type}`;
+            el.style.display = 'block';
+            setTimeout(() => {
+                el.style.display = 'none';
+            }, 3000);
+        }
+
+        // HTMLエスケープ
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        // 入室履歴を読み込み
+        async function loadHistory() {
+            try {
+                let url = `${API_URL}/history`;
+                const params = new URLSearchParams();
+
+                const startDate = document.getElementById('startDate').value;
+                const endDate = document.getElementById('endDate').value;
+                const studentId = document.getElementById('studentFilter').value;
+
+                if (startDate) params.append('start_date', startDate);
+                if (endDate) params.append('end_date', endDate);
+                if (studentId) params.append('student_id', studentId);
+
+                if (params.toString()) {
+                    url += '?' + params.toString();
+                }
+
+                const response = await authFetch(url);
+                const history = await response.json();
+                renderHistoryTable(history);
+            } catch (error) {
+                console.error('履歴読み込みエラー:', error);
+                showMessage('historyMessage', '履歴の読み込みに失敗しました', 'error');
+            }
+        }
+
+        // 履歴テーブルを描画
+        function renderHistoryTable(data) {
+            const container = document.getElementById('historyTable');
+
+            if (data.length === 0) {
+                container.innerHTML = '<div class="empty-state">入室履歴がありません</div>';
+                return;
+            }
+
+            let html = `
+                <table>
+                    <thead>
+                        <tr>
+                            <th>日時</th>
+                            <th>生徒名</th>
+                            <th>ふりがな</th>
+                            <th>保護者名</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+            `;
+
+            data.forEach(entry => {
+                const entryDate = new Date(entry.entry_time);
+                const formattedTime = entryDate.toLocaleString('ja-JP', {
+                    timeZone: 'Asia/Tokyo',
+                    year: 'numeric',
+                    month: '2-digit',
+                    day: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit'
+                });
+
+                html += `
+                    <tr>
+                        <td>${formattedTime}</td>
+                        <td>${escapeHtml(entry.name)}</td>
+                        <td>${escapeHtml(entry.name_kana || '-')}</td>
+                        <td>${escapeHtml(entry.parent_name || '-')}</td>
+                    </tr>
+                `;
+            });
+
+            html += '</tbody></table>';
+            container.innerHTML = html;
+        }
+
+        // フィルターをリセット
+        function clearFilters() {
+            document.getElementById('startDate').value = '';
+            document.getElementById('endDate').value = '';
+            document.getElementById('studentFilter').value = '';
+            loadHistory();
+        }
+
+        // モーダル外クリックで閉じる
+        window.onclick = function(event) {
+            const modal = document.getElementById('editModal');
+            if (event.target === modal) {
+                closeEditModal();
+            }
+        }
+    </script>
+</body>
+</html>
