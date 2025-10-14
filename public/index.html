@@ -224,26 +224,27 @@
                 <h1 style="margin-bottom: 0;">入室通知</h1>
                 <button class="btn btn-secondary" onclick="logout()" style="background: #6c757d; color: white; border: none; padding: 8px 16px; border-radius: 5px; cursor: pointer; font-size: 12px;">ログアウト</button>
             </div>
-            <p class="subtitle"><span id="classroomName">-</span> - 自分の名前を選んでください</p>
+            <p class="subtitle"><span id="classroomName">-</span> - 自分の3桁IDを入力してください</p>
 
             <div class="search-section">
                 <div class="search-box">
-                    <span class="search-icon"></span>
-                    <input type="text" id="searchInput" placeholder="名前を入力して検索...">
-                </div>
-
-                <div id="studentsList" class="students-list"></div>
-                <div id="emptyState" class="empty-state" style="display: none;">
-                    該当する生徒が見つかりません
+                    <input
+                        type="text"
+                        id="studentCodeInput"
+                        placeholder="例: 001"
+                        maxlength="3"
+                        pattern="[0-9]*"
+                        inputmode="numeric"
+                        style="font-size: 32px; text-align: center; padding: 20px;">
                 </div>
             </div>
 
             <div id="selectedInfo" class="selected-info">
-                <div class="label">選択した生徒</div>
+                <div class="label">確認してください</div>
                 <div class="name" id="selectedName"></div>
             </div>
 
-            <button id="entryButton" class="entry-button" onclick="notifyEntry()">
+            <button id="entryButton" class="entry-button" onclick="notifyEntry()" style="display: none;">
                 入室する
             </button>
 
@@ -317,27 +318,52 @@
         document.addEventListener('DOMContentLoaded', () => {
             if (!checkAuth()) return;
 
-            loadStudents();
+            // 3桁ID入力機能
+            const input = document.getElementById('studentCodeInput');
+            input.addEventListener('input', (e) => {
+                // 数字のみ受け付ける
+                e.target.value = e.target.value.replace(/[^0-9]/g, '');
 
-            // 検索機能
-            document.getElementById('searchInput').addEventListener('input', (e) => {
-                const query = e.target.value.trim();
-                if (query.length > 0) {
-                    filterStudents(query);
+                // 3桁入力されたら自動で生徒を検索
+                if (e.target.value.length === 3) {
+                    verifyStudentCode(e.target.value);
                 } else {
-                    hideStudentsList();
+                    // 3桁未満ならリセット
+                    resetSelection();
                 }
             });
+
+            // Enterキーでも検索
+            input.addEventListener('keypress', (e) => {
+                if (e.key === 'Enter' && e.target.value.length === 3) {
+                    verifyStudentCode(e.target.value);
+                }
+            });
+
+            // フォーカス
+            input.focus();
         });
 
-        // 生徒一覧を読み込み
-        async function loadStudents() {
+        // 生徒コードを検証
+        async function verifyStudentCode(code) {
             try {
                 const response = await authFetch(`${API_URL}/students`);
                 allStudents = await response.json();
+
+                const student = allStudents.find(s => s.student_code === code);
+
+                if (student) {
+                    selectedStudent = student;
+                    document.getElementById('selectedName').textContent = student.name;
+                    document.getElementById('selectedInfo').style.display = 'block';
+                    document.getElementById('entryButton').style.display = 'block';
+                } else {
+                    showMessage('IDが見つかりません', 'error');
+                    resetSelection();
+                }
             } catch (error) {
-                console.error('読み込みエラー:', error);
-                showMessage('生徒リストの読み込みに失敗しました', 'error');
+                console.error('エラー:', error);
+                showMessage('エラーが発生しました', 'error');
             }
         }
 
@@ -441,7 +467,7 @@
                 const response = await authFetch(`${API_URL}/entry`, {
                     method: 'POST',
                     body: JSON.stringify({
-                        student_id: selectedStudent.id
+                        student_code: selectedStudent.student_code
                     })
                 });
 
@@ -468,13 +494,20 @@
         // フォームをリセット
         function resetForm() {
             selectedStudent = null;
-            document.getElementById('searchInput').value = '';
+            document.getElementById('studentCodeInput').value = '';
             document.getElementById('selectedInfo').style.display = 'none';
             document.getElementById('entryButton').style.display = 'none';
             document.getElementById('entryButton').disabled = false;
             document.getElementById('entryButton').textContent = '入室する';
             document.getElementById('message').style.display = 'none';
-            hideStudentsList();
+            document.getElementById('studentCodeInput').focus();
+        }
+
+        // 選択をリセット
+        function resetSelection() {
+            selectedStudent = null;
+            document.getElementById('selectedInfo').style.display = 'none';
+            document.getElementById('entryButton').style.display = 'none';
         }
 
         // メッセージ表示

@@ -81,7 +81,7 @@ async function getStudents(request, env, corsHeaders) {
   }
 
   const { results } = await env.DB.prepare(
-    'SELECT id, name, name_kana, parent_name, parent_email, created_at FROM students WHERE classroom_id = ? ORDER BY name_kana'
+    'SELECT id, name, name_kana, parent_name, parent_email, student_code, created_at FROM students WHERE classroom_id = ? ORDER BY name_kana'
   ).bind(classroomId).all();
 
   return new Response(JSON.stringify(results), {
@@ -109,11 +109,39 @@ async function createStudent(request, env, corsHeaders) {
     });
   }
 
-  await env.DB.prepare(
-    'INSERT INTO students (classroom_id, name, name_kana, parent_name, parent_email) VALUES (?, ?, ?, ?, ?)'
-  ).bind(classroomId, name, name_kana, parent_name || null, parent_email).run();
+  // 3桁の生徒コードを生成（教室内でユニーク）
+  let studentCode;
+  let attempts = 0;
+  const maxAttempts = 100;
 
-  return new Response(JSON.stringify({ success: true }), {
+  while (attempts < maxAttempts) {
+    // 001-999のランダムな3桁コード
+    studentCode = String(Math.floor(Math.random() * 999) + 1).padStart(3, '0');
+
+    // 既に存在するか確認
+    const { results } = await env.DB.prepare(
+      'SELECT id FROM students WHERE classroom_id = ? AND student_code = ?'
+    ).bind(classroomId, studentCode).all();
+
+    if (results.length === 0) {
+      break; // ユニークなコードが見つかった
+    }
+
+    attempts++;
+  }
+
+  if (attempts >= maxAttempts) {
+    return new Response(JSON.stringify({ error: '生徒コードの生成に失敗しました' }), {
+      status: 500,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  await env.DB.prepare(
+    'INSERT INTO students (classroom_id, name, name_kana, parent_name, parent_email, student_code) VALUES (?, ?, ?, ?, ?, ?)'
+  ).bind(classroomId, name, name_kana, parent_name || null, parent_email, studentCode).run();
+
+  return new Response(JSON.stringify({ success: true, student_code: studentCode }), {
     headers: { ...corsHeaders, 'Content-Type': 'application/json' }
   });
 }
@@ -196,12 +224,19 @@ async function recordEntry(request, env, corsHeaders) {
   }
 
   const data = await request.json();
-  const { student_id } = data;
+  const { student_code } = data;
 
-  // 生徒情報を取得（教室IDも確認）
+  if (!student_code) {
+    return new Response(JSON.stringify({ error: '生徒コードが必要です' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  // 生徒情報を取得（教室IDとコードで確認）
   const { results } = await env.DB.prepare(
-    'SELECT * FROM students WHERE id = ? AND classroom_id = ?'
-  ).bind(student_id, classroomId).all();
+    'SELECT * FROM students WHERE student_code = ? AND classroom_id = ?'
+  ).bind(student_code, classroomId).all();
 
   if (results.length === 0) {
     return new Response(JSON.stringify({ error: '生徒が見つかりません' }), {
@@ -215,7 +250,7 @@ async function recordEntry(request, env, corsHeaders) {
   // 入室ログを記録
   await env.DB.prepare(
     'INSERT INTO entry_logs (student_id) VALUES (?)'
-  ).bind(student_id).run();
+  ).bind(student.id).run();
 
   // メール送信
   await sendEmail(env, student);

@@ -438,7 +438,8 @@
                 });
 
                 if (response.ok) {
-                    showMessage('addMessage', '生徒を登録しました', 'success');
+                    const result = await response.json();
+                    showMessage('addMessage', `生徒を登録しました（ID: ${result.student_code}）`, 'success');
                     document.getElementById('addStudentForm').reset();
                     loadStudents();
                     loadStats();
@@ -499,6 +500,7 @@
                 <table>
                     <thead>
                         <tr>
+                            <th>ID</th>
                             <th>生徒名</th>
                             <th>ふりがな</th>
                             <th>保護者名</th>
@@ -513,6 +515,7 @@
             data.forEach(student => {
                 html += `
                     <tr>
+                        <td><strong>${escapeHtml(student.student_code || '-')}</strong></td>
                         <td>${escapeHtml(student.name)}</td>
                         <td>${escapeHtml(student.name_kana || '-')}</td>
                         <td>${escapeHtml(student.parent_name || '-')}</td>
