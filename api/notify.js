@@ -178,6 +178,10 @@ async function deleteStudent(request, id, env, corsHeaders) {
     });
   }
 
+  // 入室履歴を先に削除（外部キー制約対応）
+  await env.DB.prepare('DELETE FROM entry_logs WHERE student_id = ?').bind(id).run();
+
+  // 生徒を削除
   await env.DB.prepare('DELETE FROM students WHERE id = ? AND classroom_id = ?').bind(id, classroomId).run();
 
   return new Response(JSON.stringify({ success: true }), {
