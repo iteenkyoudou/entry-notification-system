@@ -294,3 +294,7 @@ MIT
 1. Cloudflare Workers のログ: `wrangler tail`
 2. ブラウザのコンソールログ
 3. Resendダッシュボードのメール送信履歴
+
+
+G-RV54KYPNT7
+12279049519

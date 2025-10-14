@@ -81,7 +81,7 @@ async function getStudents(request, env, corsHeaders) {
   }
 
   const { results } = await env.DB.prepare(
-    'SELECT id, name, name_kana, parent_name, parent_email, parent_name2, parent_email2, created_at FROM students WHERE classroom_id = ? ORDER BY name_kana'
+    'SELECT id, name, name_kana, parent_name, parent_email, created_at FROM students WHERE classroom_id = ? ORDER BY name_kana'
   ).bind(classroomId).all();
 
   return new Response(JSON.stringify(results), {

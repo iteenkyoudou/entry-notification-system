@@ -238,10 +238,13 @@
         <header>
             <div style="display: flex; justify-content: space-between; align-items: center;">
                 <div>
-                    <h1>📚 生徒管理</h1>
+                    <h1>生徒管理</h1>
                     <p class="subtitle">入室通知システム - <span id="classroomName">-</span></p>
                 </div>
-                <button class="btn btn-secondary" onclick="logout()">ログアウト</button>
+                <div style="display: flex; gap: 10px;">
+                    <a href="index.html" class="btn btn-primary" style="text-decoration: none; display: inline-block;">生徒入室画面</a>
+                    <button class="btn btn-secondary" onclick="logout()">ログアウト</button>
+                </div>
             </div>
         </header>
 
@@ -303,6 +306,7 @@
                 </select>
                 <button class="btn btn-primary" onclick="loadHistory()">検索</button>
                 <button class="btn btn-secondary" onclick="clearFilters()">リセット</button>
+                <button class="btn btn-secondary" onclick="exportHistoryCSV()">CSV出力</button>
             </div>
 
             <div id="historyTable"></div>
@@ -704,6 +708,76 @@
             document.getElementById('endDate').value = '';
             document.getElementById('studentFilter').value = '';
             loadHistory();
+        }
+
+        // CSV出力
+        async function exportHistoryCSV() {
+            try {
+                // 現在のフィルター条件で履歴を取得
+                const studentId = document.getElementById('studentFilter').value;
+                const startDate = document.getElementById('startDate').value;
+                const endDate = document.getElementById('endDate').value;
+
+                let url = `${API_URL}/history`;
+                const params = new URLSearchParams();
+
+                if (studentId) params.append('student_id', studentId);
+                if (startDate) params.append('start_date', startDate);
+                if (endDate) params.append('end_date', endDate);
+
+                if (params.toString()) {
+                    url += '?' + params.toString();
+                }
+
+                const response = await authFetch(url);
+                const history = await response.json();
+
+                if (history.length === 0) {
+                    alert('出力するデータがありません');
+                    return;
+                }
+
+                // CSV生成
+                const headers = ['入室日時', '生徒名', 'ふりがな', '保護者名'];
+                const rows = history.map(entry => {
+                    const date = new Date(entry.entry_time);
+                    const dateTimeStr = date.toLocaleString('ja-JP', {
+                        timeZone: 'Asia/Tokyo',
+                        year: 'numeric',
+                        month: '2-digit',
+                        day: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit'
+                    });
+
+                    return [
+                        dateTimeStr,
+                        entry.name,
+                        entry.name_kana || '',
+                        entry.parent_name || ''
+                    ];
+                });
+
+                const csv = [headers, ...rows]
+                    .map(row => row.map(cell => `"${cell}"`).join(','))
+                    .join('\n');
+
+                // BOM付きでダウンロード（Excel対応）
+                const bom = '\uFEFF';
+                const blob = new Blob([bom + csv], { type: 'text/csv;charset=utf-8;' });
+                const link = document.createElement('a');
+                const downloadUrl = URL.createObjectURL(blob);
+
+                link.setAttribute('href', downloadUrl);
+                link.setAttribute('download', `入室履歴_${new Date().toISOString().split('T')[0]}.csv`);
+                link.style.visibility = 'hidden';
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            } catch (error) {
+                console.error('CSV出力エラー:', error);
+                alert('CSV出力に失敗しました');
+            }
         }
 
         // モーダル外クリックで閉じる
