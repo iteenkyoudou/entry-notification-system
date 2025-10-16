@@ -47,6 +47,15 @@ export default {
         return await deleteStudent(request, id, env, corsHeaders);
       }
 
+      // Stripe決済
+      if (path === '/create-checkout-session' && request.method === 'POST') {
+        return await createCheckoutSession(request, env, corsHeaders);
+      }
+
+      if (path === '/stripe-webhook' && request.method === 'POST') {
+        return await handleStripeWebhook(request, env);
+      }
+
       if (path === '/stats' && request.method === 'GET') {
         return await getStats(request, env, corsHeaders);
       }
@@ -107,6 +116,40 @@ async function createStudent(request, env, corsHeaders) {
       status: 400,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' }
     });
+  }
+
+  // 教室のプランを取得
+  const { results: classroomResults } = await env.DB.prepare(
+    'SELECT plan FROM classrooms WHERE id = ?'
+  ).bind(classroomId).all();
+
+  if (classroomResults.length === 0) {
+    return new Response(JSON.stringify({ error: '教室が見つかりません' }), {
+      status: 404,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  const classroom = classroomResults[0];
+  const plan = classroom.plan || 'free';
+
+  // フリープランの場合、生徒数制限をチェック
+  if (plan === 'free') {
+    const { results: studentCount } = await env.DB.prepare(
+      'SELECT COUNT(*) as count FROM students WHERE classroom_id = ?'
+    ).bind(classroomId).all();
+
+    if (studentCount[0].count >= 5) {
+      return new Response(JSON.stringify({
+        error: '無料プランでは生徒を5名までしか登録できません',
+        limitReached: true,
+        plan: 'free',
+        currentCount: studentCount[0].count
+      }), {
+        status: 403,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    }
   }
 
   // 3桁の生徒コードを生成（教室内でユニーク）
@@ -199,6 +242,13 @@ async function getStats(request, env, corsHeaders) {
     });
   }
 
+  // 教室のプランを取得
+  const { results: classroomResults } = await env.DB.prepare(
+    'SELECT plan FROM classrooms WHERE id = ?'
+  ).bind(classroomId).all();
+
+  const plan = classroomResults.length > 0 ? (classroomResults[0].plan || 'free') : 'free';
+
   // 総生徒数
   const { results: totalResults } = await env.DB.prepare(
     'SELECT COUNT(*) as count FROM students WHERE classroom_id = ?'
@@ -211,7 +261,9 @@ async function getStats(request, env, corsHeaders) {
 
   return new Response(JSON.stringify({
     total: totalResults[0].count,
-    today: todayResults[0].count
+    today: todayResults[0].count,
+    plan: plan,
+    limit: plan === 'free' ? 5 : null
   }), {
     headers: { ...corsHeaders, 'Content-Type': 'application/json' }
   });
@@ -251,6 +303,29 @@ async function recordEntry(request, env, corsHeaders) {
 
   const student = results[0];
 
+  // 今日既に入室済みかチェック
+  const { results: todayEntries } = await env.DB.prepare(
+    "SELECT * FROM entry_logs WHERE student_id = ? AND DATE(entry_time) = DATE('now')"
+  ).bind(student.id).all();
+
+  if (todayEntries.length > 0) {
+    // 既に入室済み
+    const firstEntry = todayEntries[0];
+    return new Response(JSON.stringify({
+      success: false,
+      alreadyEntered: true,
+      message: '今日は既に入室済みです',
+      entryTime: firstEntry.entry_time,
+      student: {
+        name: student.name,
+        parent_name: student.parent_name
+      }
+    }), {
+      status: 200,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
   // 入室ログを記録
   await env.DB.prepare(
     'INSERT INTO entry_logs (student_id) VALUES (?)'
@@ -259,7 +334,13 @@ async function recordEntry(request, env, corsHeaders) {
   // メール送信
   await sendEmail(env, student);
 
-  return new Response(JSON.stringify({ success: true }), {
+  return new Response(JSON.stringify({
+    success: true,
+    student: {
+      name: student.name,
+      parent_name: student.parent_name
+    }
+  }), {
     headers: { ...corsHeaders, 'Content-Type': 'application/json' }
   });
 }
@@ -502,5 +583,132 @@ async function login(request, env, corsHeaders) {
     classroom: { id: classroom.id, name: classroom.name, email: classroom.email }
   }), {
     headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+  });
+}
+
+// Stripeチェックアウトセッションを作成
+async function createCheckoutSession(request, env, corsHeaders) {
+  const classroomId = getClassroomIdFromRequest(request);
+  if (!classroomId) {
+    return new Response(JSON.stringify({ error: '認証が必要です' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  try {
+    const { results } = await env.DB.prepare(
+      'SELECT id, email, name FROM classrooms WHERE id = ?'
+    ).bind(classroomId).all();
+
+    if (results.length === 0) {
+      return new Response(JSON.stringify({ error: '教室が見つかりません' }), {
+        status: 404,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    }
+
+    const classroom = results[0];
+
+    // Stripe Checkout Sessionを作成
+    const stripeData = {
+      'mode': 'subscription',
+      'customer_email': classroom.email,
+      'client_reference_id': classroom.id.toString(),
+      'line_items[0][price]': env.STRIPE_PRICE_ID,
+      'line_items[0][quantity]': '1',
+      'success_url': `${env.FRONTEND_URL || 'https://entry-notification.pages.dev'}/admin.html?payment=success`,
+      'cancel_url': `${env.FRONTEND_URL || 'https://entry-notification.pages.dev'}/admin.html?payment=canceled`,
+      'metadata[classroom_id]': classroom.id.toString(),
+      'metadata[classroom_name]': classroom.name
+    };
+
+    const stripeResponse = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${env.STRIPE_SECRET_KEY}`,
+        'Content-Type': 'application/x-www-form-urlencoded'
+      },
+      body: new URLSearchParams(stripeData)
+    });
+
+    if (!stripeResponse.ok) {
+      const error = await stripeResponse.text();
+      console.error('Stripe APIエラー:', error);
+      console.error('ステータスコード:', stripeResponse.status);
+      throw new Error(`決済セッションの作成に失敗しました: ${error}`);
+    }
+
+    const session = await stripeResponse.json();
+
+    return new Response(JSON.stringify({ url: session.url }), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  } catch (error) {
+    console.error('チェックアウトセッション作成エラー:', error);
+    return new Response(JSON.stringify({ error: error.message }), {
+      status: 500,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+}
+
+// Stripe Webhookハンドラー
+async function handleStripeWebhook(request, env) {
+  const body = await request.text();
+
+  let event;
+  try {
+    event = JSON.parse(body);
+  } catch (error) {
+    return new Response('Invalid payload', { status: 400 });
+  }
+
+  // イベントタイプに応じて処理
+  switch (event.type) {
+    case 'checkout.session.completed':
+      const session = event.data.object;
+      const classroomId = parseInt(session.metadata.classroom_id);
+      const customerId = session.customer;
+      const subscriptionId = session.subscription;
+
+      // 教室のプランを有料に更新
+      await env.DB.prepare(`
+        UPDATE classrooms
+        SET plan = 'paid',
+            stripe_customer_id = ?,
+            stripe_subscription_id = ?,
+            subscription_status = 'active'
+        WHERE id = ?
+      `).bind(customerId, subscriptionId, classroomId).run();
+
+      console.log(`教室 ${classroomId} のプランを有料に更新しました`);
+      break;
+
+    case 'customer.subscription.updated':
+    case 'customer.subscription.deleted':
+      const subscription = event.data.object;
+      const status = subscription.status;
+      let plan = 'free';
+      if (status === 'active' || status === 'trialing') {
+        plan = 'paid';
+      }
+
+      await env.DB.prepare(`
+        UPDATE classrooms
+        SET plan = ?,
+            subscription_status = ?
+        WHERE stripe_customer_id = ?
+      `).bind(plan, status, subscription.customer).run();
+
+      console.log(`サブスクリプションを更新しました: ${status}`);
+      break;
+
+    default:
+      console.log(`未処理のイベントタイプ: ${event.type}`);
+  }
+
+  return new Response(JSON.stringify({ received: true }), {
+    headers: { 'Content-Type': 'application/json' }
   });
 }

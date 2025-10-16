@@ -3,7 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>入室通知 - 生徒用</title>
+    <title>今着いた - 入室通知システム</title>
+    <meta name="description" content="教室や塾の入室を保護者にリアルタイムでメール通知。QRコード対応の入室管理システム。月額1,300円で無制限登録。">
     <style>
         * {
             margin: 0;
@@ -12,549 +13,422 @@
         }
 
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            min-height: 100vh;
-            padding: 20px;
-        }
-
-        .container {
-            max-width: 500px;
-            margin: 0 auto;
-        }
-
-        .card {
-            background: white;
-            border-radius: 20px;
-            padding: 40px;
-            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
-            margin-bottom: 20px;
-        }
-
-        h1 {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Hiragino Sans', sans-serif;
+            line-height: 1.6;
             color: #333;
-            margin-bottom: 10px;
-            font-size: 28px;
-            text-align: center;
         }
 
-        .subtitle {
-            color: #666;
-            margin-bottom: 30px;
-            font-size: 14px;
-            text-align: center;
-        }
-
-        .search-section {
-            margin-bottom: 30px;
-        }
-
-        .search-box {
-            position: relative;
-            margin-bottom: 15px;
-        }
-
-        .search-box input {
-            width: 100%;
-            padding: 15px;
-            padding-left: 45px;
-            border: 2px solid #ddd;
-            border-radius: 10px;
-            font-size: 16px;
-            transition: border-color 0.3s;
-        }
-
-        .search-box input:focus {
-            outline: none;
-            border-color: #667eea;
-        }
-
-        .search-icon {
-            position: absolute;
-            left: 15px;
-            top: 50%;
-            transform: translateY(-50%);
-            color: #999;
-            font-size: 20px;
-        }
-
-        .students-list {
-            max-height: 400px;
-            overflow-y: auto;
-            display: none;
-        }
-
-        .student-item {
-            padding: 15px;
-            border: 2px solid #f0f0f0;
-            border-radius: 10px;
-            margin-bottom: 10px;
-            cursor: pointer;
-            transition: all 0.3s;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-        }
-
-        .student-item:hover {
-            border-color: #667eea;
-            background: #f8f9ff;
-            transform: translateX(5px);
-        }
-
-        .student-item.selected {
-            border-color: #667eea;
+        .header {
             background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
             color: white;
+            padding: 20px 0;
+            position: fixed;
+            width: 100%;
+            top: 0;
+            z-index: 1000;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
         }
 
-        .student-name {
-            font-size: 18px;
+        .header-content {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 0 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .logo {
+            font-size: 24px;
+            font-weight: bold;
+        }
+
+        .nav {
+            display: flex;
+            gap: 30px;
+        }
+
+        .nav a {
+            color: white;
+            text-decoration: none;
             font-weight: 500;
         }
 
-        .checkmark {
-            display: none;
-            font-size: 24px;
-        }
-
-        .student-item.selected .checkmark {
-            display: block;
-        }
-
-        .entry-button {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        .hero {
+            background: linear-gradient(90deg, #667eea 0%, #764ba2 50%, rgba(118, 75, 162, 0.3) 100%);
             color: white;
-            border: none;
-            padding: 20px 40px;
-            font-size: 18px;
-            border-radius: 50px;
-            cursor: pointer;
-            transition: all 0.3s ease;
-            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
-            width: 100%;
-            font-weight: bold;
-            display: none;
+            padding: 150px 20px 100px;
         }
 
-        .entry-button:hover:not(:disabled) {
-            transform: translateY(-2px);
-            box-shadow: 0 6px 20px rgba(0,0,0,0.3);
+        .hero-container {
+            max-width: 1200px;
+            margin: 0 auto;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 40px;
+            align-items: center;
         }
 
-        .entry-button:active:not(:disabled) {
-            transform: translateY(0);
+        .hero-content {
+            text-align: left;
         }
 
-        .entry-button:disabled {
-            opacity: 0.6;
-            cursor: not-allowed;
+        .hero-image {
+            display: flex;
+            justify-content: center;
+            align-items: center;
         }
 
-        .message {
-            margin-top: 20px;
-            padding: 15px;
-            border-radius: 10px;
-            font-size: 14px;
-            display: none;
-            text-align: center;
+        .hero-image img {
+            max-width: 100%;
+            height: auto;
+            max-height: 500px;
         }
 
-        .message.success {
-            background: #d4edda;
-            color: #155724;
-            border: 1px solid #c3e6cb;
-        }
-
-        .message.error {
-            background: #f8d7da;
-            color: #721c24;
-            border: 1px solid #f5c6cb;
-        }
-
-        .empty-state {
-            text-align: center;
-            padding: 40px 20px;
-            color: #666;
-        }
-
-        .selected-info {
-            background: #f8f9ff;
-            border: 2px solid #667eea;
-            border-radius: 10px;
-            padding: 15px;
+        .hero h1 {
+            font-size: 48px;
             margin-bottom: 20px;
-            display: none;
         }
 
-        .selected-info .label {
-            font-size: 12px;
-            color: #666;
-            margin-bottom: 5px;
-        }
-
-        .selected-info .name {
-            font-size: 24px;
-            font-weight: bold;
-            color: #333;
-        }
-
-        .admin-link {
-            text-align: center;
-            margin-top: 20px;
-        }
-
-        .admin-link a {
-            color: white;
-            text-decoration: none;
-            font-size: 14px;
+        .hero p {
+            font-size: 20px;
+            margin-bottom: 40px;
             opacity: 0.9;
         }
 
-        .admin-link a:hover {
-            opacity: 1;
-            text-decoration: underline;
+        .btn {
+            display: inline-block;
+            padding: 15px 40px;
+            background: white;
+            color: #667eea;
+            text-decoration: none;
+            border-radius: 30px;
+            font-weight: bold;
+            font-size: 18px;
+            transition: transform 0.3s;
+        }
+
+        .btn:hover {
+            transform: translateY(-2px);
+        }
+
+        .btn-secondary {
+            background: transparent;
+            border: 2px solid white;
+            color: white;
+            margin-left: 20px;
+        }
+
+        .section {
+            max-width: 1200px;
+            margin: 80px auto;
+            padding: 0 20px;
+        }
+
+        .section h2 {
+            text-align: center;
+            font-size: 36px;
+            margin-bottom: 50px;
+            color: #333;
+        }
+
+        .features {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 40px;
+        }
+
+        .feature {
+            text-align: center;
+            padding: 30px;
+            background: #f8f9fa;
+            border-radius: 10px;
+        }
+
+        .feature-icon {
+            font-size: 48px;
+            margin-bottom: 20px;
+        }
+
+        .feature h3 {
+            font-size: 24px;
+            margin-bottom: 15px;
+            color: #667eea;
+        }
+
+        .pricing {
+            background: #f8f9fa;
+            padding: 80px 20px;
+        }
+
+        .pricing-cards {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 30px;
+            max-width: 900px;
+            margin: 0 auto;
+        }
+
+        .pricing-card {
+            background: white;
+            padding: 40px;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            text-align: center;
+        }
+
+        .pricing-card.featured {
+            border: 3px solid #667eea;
+            transform: scale(1.05);
+        }
+
+        .price {
+            font-size: 48px;
+            font-weight: bold;
+            color: #667eea;
+            margin: 20px 0;
+        }
+
+        .price span {
+            font-size: 20px;
+        }
+
+        .footer {
+            background: #333;
+            color: white;
+            padding: 40px 20px;
+            text-align: center;
+        }
+
+        .footer-links {
+            margin-bottom: 20px;
+        }
+
+        .footer-links a {
+            color: white;
+            text-decoration: none;
+            margin: 0 15px;
+        }
+
+        @media (max-width: 768px) {
+            .hero h1 {
+                font-size: 32px;
+            }
+
+            .nav {
+                flex-direction: column;
+                gap: 10px;
+            }
+
+            .hero-container {
+                grid-template-columns: 1fr;
+                gap: 20px;
+            }
+
+            .hero-content {
+                text-align: center;
+            }
+
+            .hero-image {
+                order: -1;
+            }
+
+            .hero-image img {
+                max-height: 300px;
+            }
         }
     </style>
 </head>
 <body>
-    <div class="container">
-        <div class="card">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                <h1 style="margin-bottom: 0;">入室通知</h1>
-                <button class="btn btn-secondary" onclick="logout()" style="background: #6c757d; color: white; border: none; padding: 8px 16px; border-radius: 5px; cursor: pointer; font-size: 12px;">ログアウト</button>
-            </div>
-            <p class="subtitle"><span id="classroomName">-</span> - 自分の3桁IDを入力してください</p>
-
-            <div class="search-section">
-                <div class="search-box">
-                    <input
-                        type="text"
-                        id="studentCodeInput"
-                        placeholder="例: 001"
-                        maxlength="3"
-                        pattern="[0-9]*"
-                        inputmode="numeric"
-                        style="font-size: 32px; text-align: center; padding: 20px;">
-                </div>
-            </div>
-
-            <div id="selectedInfo" class="selected-info">
-                <div class="label">確認してください</div>
-                <div class="name" id="selectedName"></div>
-            </div>
-
-            <button id="entryButton" class="entry-button" onclick="notifyEntry()" style="display: none;">
-                入室する
-            </button>
-
-            <div id="message" class="message"></div>
+    <header class="header">
+        <div class="header-content">
+            <div class="logo">今着いた</div>
+            <nav class="nav">
+                <a href="#features">機能</a>
+                <a href="#pricing">料金</a>
+                <a href="tokusho.html">特定商取引法</a>
+                <a href="login.html">ログイン</a>
+            </nav>
         </div>
-    </div>
+    </header>
 
-    <script>
-        const API_URL = 'https://entry-notification.entry-notify-system.workers.dev';
-        let allStudents = [];
-        let selectedStudent = null;
-
-        // 認証チェック
-        function checkAuth() {
-            const token = localStorage.getItem('token');
-            const classroom = localStorage.getItem('classroom');
-
-            if (!token || !classroom) {
-                window.location.href = 'login.html';
-                return false;
-            }
-
-            // 教室名を表示
-            try {
-                const classroomData = JSON.parse(classroom);
-                document.getElementById('classroomName').textContent = classroomData.name;
-            } catch (e) {
-                console.error('教室情報の読み込みエラー:', e);
-            }
-
-            return token;
-        }
-
-        // 認証ヘッダー付きでfetch
-        async function authFetch(url, options = {}) {
-            const token = localStorage.getItem('token');
-            if (!token) {
-                window.location.href = 'login.html';
-                throw new Error('認証が必要です');
-            }
-
-            const headers = {
-                ...options.headers,
-                'Authorization': `Bearer ${token}`,
-                'Content-Type': 'application/json'
-            };
-
-            const response = await fetch(url, { ...options, headers });
-
-            if (response.status === 401) {
-                // トークン期限切れ
-                localStorage.removeItem('token');
-                localStorage.removeItem('classroom');
-                window.location.href = 'login.html';
-                throw new Error('セッションが切れました');
-            }
-
-            return response;
-        }
-
-        // ログアウト
-        function logout() {
-            if (confirm('ログアウトしますか？')) {
-                localStorage.removeItem('token');
-                localStorage.removeItem('classroom');
-                window.location.href = 'login.html';
-            }
-        }
-
-        // ページ読み込み時
-        document.addEventListener('DOMContentLoaded', () => {
-            if (!checkAuth()) return;
-
-            // 3桁ID入力機能
-            const input = document.getElementById('studentCodeInput');
-            input.addEventListener('input', (e) => {
-                // 数字のみ受け付ける
-                e.target.value = e.target.value.replace(/[^0-9]/g, '');
-
-                // 3桁入力されたら自動で生徒を検索
-                if (e.target.value.length === 3) {
-                    verifyStudentCode(e.target.value);
-                } else {
-                    // 3桁未満ならリセット
-                    resetSelection();
-                }
-            });
-
-            // Enterキーでも検索
-            input.addEventListener('keypress', (e) => {
-                if (e.key === 'Enter' && e.target.value.length === 3) {
-                    verifyStudentCode(e.target.value);
-                }
-            });
-
-            // フォーカス
-            input.focus();
-        });
-
-        // 生徒コードを検証
-        async function verifyStudentCode(code) {
-            try {
-                const response = await authFetch(`${API_URL}/students`);
-                allStudents = await response.json();
-
-                const student = allStudents.find(s => s.student_code === code);
-
-                if (student) {
-                    selectedStudent = student;
-                    document.getElementById('selectedName').textContent = student.name;
-                    document.getElementById('selectedInfo').style.display = 'block';
-                    document.getElementById('entryButton').style.display = 'block';
-                } else {
-                    showMessage('IDが見つかりません', 'error');
-                    resetSelection();
-                }
-            } catch (error) {
-                console.error('エラー:', error);
-                showMessage('エラーが発生しました', 'error');
-            }
-        }
-
-        // 検索フィルター（頭文字検索対応）
-        function filterStudents(query) {
-            const queryLower = query.toLowerCase().trim();
-
-            console.log('検索クエリ:', queryLower);
-            console.log('全生徒数:', allStudents.length);
-
-            const filtered = allStudents.filter(s => {
-                const name = s.name.toLowerCase();
-                const kana = (s.name_kana || '').toLowerCase();
-
-                console.log(`生徒: ${s.name}, ふりがな: "${kana}"`);
-
-                // 名前で完全一致または部分一致
-                if (name.includes(queryLower)) {
-                    console.log('  → 名前でヒット');
-                    return true;
-                }
-
-                // ふりがなで完全一致または部分一致
-                if (kana.includes(queryLower)) {
-                    console.log('  → ふりがなでヒット');
-                    return true;
-                }
-
-                // 頭文字検索（ふりがなの最初の文字）
-                if (kana.startsWith(queryLower)) {
-                    console.log('  → 頭文字でヒット');
-                    return true;
-                }
-
-                return false;
-            });
-
-            console.log('検索結果:', filtered.length, '件');
-
-            if (filtered.length > 0) {
-                renderStudentsList(filtered);
-                document.getElementById('studentsList').style.display = 'block';
-                document.getElementById('emptyState').style.display = 'none';
-            } else {
-                document.getElementById('studentsList').style.display = 'none';
-                document.getElementById('emptyState').style.display = 'block';
-            }
-        }
-
-        // 生徒リストを描画
-        function renderStudentsList(students) {
-            const list = document.getElementById('studentsList');
-            list.innerHTML = students.map(student => `
-                <div class="student-item" onclick="selectStudent(${student.id})">
-                    <div>
-                        <span class="student-name">${escapeHtml(student.name)}</span>
-                        <div style="font-size: 12px; color: #999; margin-top: 2px;">${escapeHtml(student.name_kana || '')}</div>
-                    </div>
-                    <span class="checkmark">✓</span>
+    <section class="hero">
+        <div class="hero-container">
+            <div class="hero-content">
+                <h1>習い事教室の入室通知を、<br>月額1,300円で。</h1>
+                <p>スマホ・タブレット・PCがあれば今日から運用可能<br>生徒5名まで無料でお試しできます</p>
+                <div>
+                    <a href="signup.html" class="btn">5名まで無料で始める</a>
+                    <a href="login.html" class="btn btn-secondary">ログイン</a>
                 </div>
-            `).join('');
-        }
+            </div>
+            <div class="hero-image">
+                <img src="mother-removebg-preview.png" alt="保護者の安心">
+            </div>
+        </div>
+    </section>
 
-        // 生徒を選択
-        function selectStudent(id) {
-            selectedStudent = allStudents.find(s => s.id === id);
+    <section class="section" style="background: #f8f9fa; padding: 60px 20px; margin: 0;">
+        <div style="max-width: 800px; margin: 0 auto;">
+            <h2 style="text-align: center; margin-bottom: 30px;">なぜ「今着いた」を開発したのか</h2>
+            <p style="line-height: 2; font-size: 16px; color: #555;">
+                開発者は8年間、習い事の教室を運営してきました。その中で気づいたのは、<strong>保護者への入室通知が、教室への信頼と継続率を高める重要な要素</strong>だということです。
+            </p>
+            <p style="line-height: 2; font-size: 16px; color: #555; margin-top: 20px;">
+                「子どもが無事に着いた」という安心感は、保護者が教室を信頼し続ける理由の一つ。既存の入室管理システムは月額3,000円〜5,000円と様々な機能がついていますが、<strong>入室通知という最低限の機能に絞ったシステムがありませんでした</strong>。
+            </p>
+            <p style="line-height: 2; font-size: 16px; color: #555; margin-top: 20px;">
+                そこで、必要最低限の機能に絞ることで<strong>月額1,300円</strong>を実現。スマホ・タブレット・PCのブラウザだけで使えるから、専用機器も不要です。まずは5名まで無料でお試しください。
+            </p>
+        </div>
+    </section>
 
-            // 選択状態を表示
-            document.querySelectorAll('.student-item').forEach(item => {
-                item.classList.remove('selected');
-            });
-            event.currentTarget.classList.add('selected');
+    <section class="section" id="features">
+        <h2>選ばれる3つの理由</h2>
+        <div class="features">
+            <div class="feature">
+                <div class="feature-icon">💰</div>
+                <h3>月額1,300円の低価格</h3>
+                <p>入室通知に特化することで、従来システム（月額3,000円〜）の半額以下を実現。専用機器不要で導入コストもゼロ。</p>
+            </div>
+            <div class="feature">
+                <div class="feature-icon">📱</div>
+                <h3>スマホ・PC・タブレット対応</h3>
+                <p>カメラ付きの端末があればOK。管理画面からQRコード付きIDカードを印刷して生徒に配布。</p>
+            </div>
+            <div class="feature">
+                <div class="feature-icon">🎯</div>
+                <h3>5名まで無料でお試し</h3>
+                <p>入室通知・履歴管理・QRコード対応。まずは無料で使い心地を確認してください。</p>
+            </div>
+        </div>
+    </section>
 
-            // 選択情報を表示
-            document.getElementById('selectedName').textContent = selectedStudent.name;
-            document.getElementById('selectedInfo').style.display = 'block';
-            document.getElementById('entryButton').style.display = 'block';
+    <section class="pricing" id="pricing">
+        <div class="pricing-cards">
+            <div class="pricing-card">
+                <h3>無料プラン</h3>
+                <div class="price">¥0<span>/月</span></div>
+                <ul style="list-style: none; padding: 0; margin: 20px 0;">
+                    <li>✓ 生徒5名まで登録</li>
+                    <li>✓ メール通知</li>
+                    <li>✓ QRコード対応</li>
+                    <li>✓ カード印刷機能</li>
+                    <li>✓ 入室履歴・ログ管理</li>
+                </ul>
+                <a href="signup.html" class="btn">無料で始める</a>
+            </div>
+            <div class="pricing-card featured">
+                <h3>有料プラン</h3>
+                <div class="price">¥1,300<span>/月</span></div>
+                <ul style="list-style: none; padding: 0; margin: 20px 0;">
+                    <li>✓ <strong style="color: #e74c3c;">無制限</strong>に登録</li>
+                    <li>✓ メール通知</li>
+                    <li>✓ QRコード対応</li>
+                    <li>✓ カード印刷機能</li>
+                    <li>✓ 入室履歴・ログ管理</li>
+                </ul>
+                <a href="signup.html" class="btn">今すぐ始める</a>
+            </div>
+        </div>
+    </section>
 
-            // リストを隠す
-            setTimeout(hideStudentsList, 300);
-        }
+    <section class="section" style="background: #f8f9fa; padding: 60px 20px; margin: 80px 0 0 0;">
+        <h2 style="text-align: center; margin-bottom: 40px;">他社サービスとの比較</h2>
+        <div style="max-width: 900px; margin: 0 auto; overflow-x: auto;">
+            <table style="width: 100%; border-collapse: collapse; background: white; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
+                <thead>
+                    <tr style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white;">
+                        <th style="padding: 15px; text-align: left; border: 1px solid #ddd;">項目</th>
+                        <th style="padding: 15px; text-align: center; border: 1px solid #ddd; background: #5568d3;">今着いた</th>
+                        <th style="padding: 15px; text-align: center; border: 1px solid #ddd;">A社</th>
+                        <th style="padding: 15px; text-align: center; border: 1px solid #ddd;">B社</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td style="padding: 15px; border: 1px solid #ddd; font-weight: 600;">月額料金</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center; background: #fff9e6;"><strong style="color: #e74c3c; font-size: 18px;">¥1,300</strong></td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">¥3,300</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">1人¥300〜</td>
+                    </tr>
+                    <tr style="background: #f8f9fa;">
+                        <td style="padding: 15px; border: 1px solid #ddd; font-weight: 600;">入室通知</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">✓ メール</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">✓ LINE（オプション）</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">✓</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 15px; border: 1px solid #ddd; font-weight: 600;">QRコード対応</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">✓</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">✓</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">✓</td>
+                    </tr>
+                    <tr style="background: #f8f9fa;">
+                        <td style="padding: 15px; border: 1px solid #ddd; font-weight: 600;">入室履歴・ログ管理</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">✓</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">✓</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">✓</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 15px; border: 1px solid #ddd; font-weight: 600;">講師勤怠管理</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">-</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">✓</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">-</td>
+                    </tr>
+                    <tr style="background: #f8f9fa;">
+                        <td style="padding: 15px; border: 1px solid #ddd; font-weight: 600;">保護者コミュニケーション</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">-</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">-</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">✓ メッセージ機能</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 15px; border: 1px solid #ddd; font-weight: 600;">月謝決済機能</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">-</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">-</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">✓</td>
+                    </tr>
+                    <tr style="background: #f8f9fa;">
+                        <td style="padding: 15px; border: 1px solid #ddd; font-weight: 600;">振替サポート</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">-</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">-</td>
+                        <td style="padding: 15px; border: 1px solid #ddd; text-align: center;">✓</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+        <p style="text-align: center; margin-top: 30px; color: #555; font-size: 16px;">
+            <strong>入室通知に特化</strong>することで、<strong style="color: #667eea;">他社の半額以下</strong>を実現しました。
+        </p>
+    </section>
 
-        // 生徒リストを隠す
-        function hideStudentsList() {
-            document.getElementById('studentsList').style.display = 'none';
-            document.getElementById('emptyState').style.display = 'none';
-        }
+    <section class="section">
+        <h2>ご利用の流れ（3ステップで開始）</h2>
+        <div class="features">
+            <div class="feature">
+                <div class="feature-icon">1️⃣</div>
+                <h3>無料アカウント登録</h3>
+                <p>メールアドレスとパスワードだけで登録完了。5名まで無料で使えます。</p>
+            </div>
+            <div class="feature">
+                <div class="feature-icon">2️⃣</div>
+                <h3>生徒情報を登録してカード印刷</h3>
+                <p>生徒名と保護者のメールアドレスを登録。管理画面からQRコード付きIDカードを印刷して生徒に配布。</p>
+            </div>
+            <div class="feature">
+                <div class="feature-icon">3️⃣</div>
+                <h3>端末を設置して運用開始</h3>
+                <p>カメラ付きのスマホ・タブレット・PCを教室入口に設置。生徒がカードをかざすと、保護者に自動でメール通知が届きます。</p>
+            </div>
+        </div>
+    </section>
 
-        // 入室通知を送信
-        async function notifyEntry() {
-            if (!selectedStudent) return;
-
-            const button = document.getElementById('entryButton');
-            const messageDiv = document.getElementById('message');
-
-            button.disabled = true;
-            button.textContent = '送信中...';
-            messageDiv.style.display = 'none';
-
-            try {
-                const response = await authFetch(`${API_URL}/entry`, {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        student_code: selectedStudent.student_code
-                    })
-                });
-
-                if (response.ok) {
-                    // 効果音を鳴らす
-                    playSuccessSound();
-
-                    showMessage(`${selectedStudent.name}さんの入室を通知しました！`, 'success');
-
-                    // リセット
-                    setTimeout(() => {
-                        resetForm();
-                    }, 2000);
-                } else {
-                    throw new Error('通知の送信に失敗しました');
-                }
-            } catch (error) {
-                showMessage('エラーが発生しました: ' + error.message, 'error');
-                button.disabled = false;
-                button.textContent = '入室する';
-            }
-        }
-
-        // フォームをリセット
-        function resetForm() {
-            selectedStudent = null;
-            document.getElementById('studentCodeInput').value = '';
-            document.getElementById('selectedInfo').style.display = 'none';
-            document.getElementById('entryButton').style.display = 'none';
-            document.getElementById('entryButton').disabled = false;
-            document.getElementById('entryButton').textContent = '入室する';
-            document.getElementById('message').style.display = 'none';
-            document.getElementById('studentCodeInput').focus();
-        }
-
-        // 選択をリセット
-        function resetSelection() {
-            selectedStudent = null;
-            document.getElementById('selectedInfo').style.display = 'none';
-            document.getElementById('entryButton').style.display = 'none';
-        }
-
-        // メッセージ表示
-        function showMessage(message, type) {
-            const el = document.getElementById('message');
-            el.textContent = message;
-            el.className = `message ${type}`;
-            el.style.display = 'block';
-        }
-
-        // HTMLエスケープ
-        function escapeHtml(text) {
-            const div = document.createElement('div');
-            div.textContent = text;
-            return div.innerHTML;
-        }
-
-        // 効果音を鳴らす（Web Audio API使用）
-        function playSuccessSound() {
-            try {
-                const audioContext = new (window.AudioContext || window.webkitAudioContext)();
-
-                // 明るい成功音（ピロリン♪）
-                const frequencies = [523.25, 659.25, 783.99]; // C5, E5, G5
-                const duration = 0.15;
-
-                frequencies.forEach((freq, index) => {
-                    const oscillator = audioContext.createOscillator();
-                    const gainNode = audioContext.createGain();
-
-                    oscillator.connect(gainNode);
-                    gainNode.connect(audioContext.destination);
-
-                    oscillator.frequency.value = freq;
-                    oscillator.type = 'sine';
-
-                    const startTime = audioContext.currentTime + (index * duration);
-                    gainNode.gain.setValueAtTime(0.3, startTime);
-                    gainNode.gain.exponentialRampToValueAtTime(0.01, startTime + duration);
-
-                    oscillator.start(startTime);
-                    oscillator.stop(startTime + duration);
-                });
-            } catch (error) {
-                console.log('効果音の再生に失敗しました:', error);
-            }
-        }
-    </script>
+    <footer class="footer">
+        <div class="footer-links">
+            <a href="tokusho.html">特定商取引法に基づく表記</a>
+            <a href="privacy.html">プライバシーポリシー</a>
+        </div>
+        <p>&copy; 2025 トップステア株式会社. All rights reserved.</p>
+    </footer>
 </body>
 </html>
