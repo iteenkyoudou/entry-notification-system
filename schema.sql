@@ -17,8 +17,18 @@ CREATE TABLE entry_logs (
   FOREIGN KEY (student_id) REFERENCES students(id)
 );
 
+-- 退室履歴テーブル
+CREATE TABLE exit_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  student_id INTEGER NOT NULL,
+  exit_time DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (student_id) REFERENCES students(id)
+);
+
 -- インデックス
 CREATE INDEX idx_students_name ON students(name);
 CREATE INDEX idx_students_name_kana ON students(name_kana);
 CREATE INDEX idx_entry_logs_student_id ON entry_logs(student_id);
 CREATE INDEX idx_entry_logs_entry_time ON entry_logs(entry_time);
+CREATE INDEX idx_exit_logs_student_id ON exit_logs(student_id);
+CREATE INDEX idx_exit_logs_exit_time ON exit_logs(exit_time);

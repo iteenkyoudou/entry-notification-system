@@ -238,7 +238,8 @@
         <header>
             <div style="display: flex; justify-content: space-between; align-items: center;">
                 <div>
-                    <h1>生徒管理</h1>
+                    <h1 style="font-size: 28px; margin-bottom: 5px;">「今着いた。」</h1>
+                    <h2 style="font-size: 18px; color: #555; font-weight: 500; margin-bottom: 5px;">生徒管理</h2>
                     <p class="subtitle">入室通知システム - <span id="classroomName">-</span></p>
                 </div>
                 <div style="display: flex; gap: 10px;">
@@ -262,7 +263,7 @@
             <div class="stat-card">
                 <h3>プラン</h3>
                 <div id="planName" style="font-size: 24px; font-weight: bold; margin-top: 5px;">-</div>
-                <div id="planUpgrade" style="font-size: 14px; margin-top: 10px; opacity: 0.9;"></div>
+                <div id="planActions" style="font-size: 14px; margin-top: 10px;"></div>
             </div>
         </div>
 
@@ -281,8 +282,8 @@
                     <input type="text" id="studentName" required placeholder="山田 太郎">
                 </div>
                 <div class="form-group">
-                    <label for="studentNameKana">ふりがな *</label>
-                    <input type="text" id="studentNameKana" required placeholder="やまだ たろう">
+                    <label for="studentNameKana">ふりがな</label>
+                    <input type="text" id="studentNameKana" placeholder="やまだ たろう">
                 </div>
                 <div class="form-group">
                     <label for="parentName">保護者名</label>
@@ -324,6 +325,29 @@
 
             <div id="historyTable"></div>
         </div>
+
+        <div class="card">
+            <h2 style="margin-bottom: 20px;">お問い合わせ</h2>
+            <p style="color: #666; margin-bottom: 20px;">サービスに関するご質問、不具合の報告、機能のご要望などがございましたら、お気軽にお問い合わせください。</p>
+
+            <div id="contactMessage" class="message"></div>
+
+            <form id="contactForm">
+                <div class="form-group">
+                    <label for="contactSubject">件名 *</label>
+                    <input type="text" id="contactSubject" required placeholder="例: 機能に関する質問">
+                </div>
+                <div class="form-group">
+                    <label for="contactMessage">お問い合わせ内容 *</label>
+                    <textarea id="contactMessageText" required placeholder="お問い合わせ内容をご記入ください" style="width: 100%; min-height: 150px; padding: 10px; border: 1px solid #ddd; border-radius: 5px; font-size: 14px; font-family: inherit; resize: vertical;"></textarea>
+                </div>
+                <div class="form-group">
+                    <label for="contactEmail">返信先メールアドレス *</label>
+                    <input type="email" id="contactEmail" required placeholder="your@email.com">
+                </div>
+                <button type="submit" class="btn btn-primary">送信する</button>
+            </form>
+        </div>
     </div>
 
     <!-- 編集モーダル -->
@@ -339,8 +363,8 @@
                     <input type="text" id="editStudentName" required>
                 </div>
                 <div class="form-group">
-                    <label for="editStudentNameKana">ふりがな *</label>
-                    <input type="text" id="editStudentNameKana" required>
+                    <label for="editStudentNameKana">ふりがな</label>
+                    <input type="text" id="editStudentNameKana">
                 </div>
                 <div class="form-group">
                     <label for="editParentName">保護者名</label>
@@ -527,15 +551,18 @@
                 const plan = stats.plan || 'free';
                 const planNameEl = document.getElementById('planName');
                 const studentLimitEl = document.getElementById('studentLimit');
+                const planActionsEl = document.getElementById('planActions');
                 const upgradeBannerEl = document.getElementById('upgradeBanner');
 
                 if (plan === 'free') {
                     planNameEl.textContent = '無料プラン';
                     studentLimitEl.textContent = `（${stats.total} / 5名）`;
+                    planActionsEl.innerHTML = '';
                     upgradeBannerEl.style.display = 'block';
                 } else {
                     planNameEl.textContent = '有料プラン';
                     studentLimitEl.textContent = '（無制限）';
+                    planActionsEl.innerHTML = '<button onclick="manageSubscription()" class="btn" style="background: white; color: #667eea; padding: 8px 16px; font-size: 14px; margin-top: 5px;">プラン管理・解約</button>';
                     upgradeBannerEl.style.display = 'none';
                 }
             } catch (error) {
@@ -944,6 +971,27 @@
             }
         }
 
+        // プラン管理（Stripeカスタマーポータル）
+        async function manageSubscription() {
+            try {
+                const response = await authFetch(`${API_URL}/create-portal-session`, {
+                    method: 'POST'
+                });
+
+                const data = await response.json();
+
+                if (response.ok && data.url) {
+                    // Stripeカスタマーポータルにリダイレクト
+                    window.location.href = data.url;
+                } else {
+                    throw new Error(data.error || 'プラン管理画面の表示に失敗しました');
+                }
+            } catch (error) {
+                console.error('プラン管理エラー:', error);
+                alert('エラーが発生しました: ' + error.message);
+            }
+        }
+
         // アップグレード（Stripe決済）
         async function upgradeSubscription() {
             if (!confirm('有料プラン（月額1,300円）にアップグレードしますか？')) {
@@ -981,6 +1029,44 @@
             alert('決済がキャンセルされました');
             window.history.replaceState({}, document.title, '/admin.html');
         }
+
+        // お問い合わせフォーム送信
+        document.getElementById('contactForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            const subject = document.getElementById('contactSubject').value;
+            const message = document.getElementById('contactMessageText').value;
+            const email = document.getElementById('contactEmail').value;
+
+            const classroom = JSON.parse(localStorage.getItem('classroom') || '{}');
+
+            try {
+                const response = await fetch(`${API_URL}/contact`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        subject,
+                        message,
+                        email,
+                        classroomName: classroom.name || '未設定'
+                    })
+                });
+
+                const result = await response.json();
+
+                if (response.ok) {
+                    showMessage('contactMessage', 'お問い合わせを送信しました。ご連絡ありがとうございます。', 'success');
+                    document.getElementById('contactForm').reset();
+                } else {
+                    showMessage('contactMessage', result.error || '送信に失敗しました', 'error');
+                }
+            } catch (error) {
+                console.error('お問い合わせ送信エラー:', error);
+                showMessage('contactMessage', '送信に失敗しました', 'error');
+            }
+        });
 
         // モーダル外クリックで閉じる
         window.onclick = function(event) {

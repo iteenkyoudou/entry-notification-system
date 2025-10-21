@@ -123,6 +123,12 @@
             display: block;
         }
 
+        .buttons-container {
+            display: none;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
         .entry-button {
             background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
             color: white;
@@ -133,9 +139,22 @@
             cursor: pointer;
             transition: all 0.3s ease;
             box-shadow: 0 4px 15px rgba(0,0,0,0.2);
-            width: 100%;
+            flex: 1;
             font-weight: bold;
-            display: none;
+        }
+
+        .exit-button {
+            background: linear-gradient(135deg, #dc3545 0%, #c82333 100%);
+            color: white;
+            border: none;
+            padding: 20px 40px;
+            font-size: 18px;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            flex: 1;
+            font-weight: bold;
         }
 
         .entry-button:hover:not(:disabled) {
@@ -221,19 +240,16 @@
 <body>
     <div class="container">
         <div class="card">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                <h1 style="margin-bottom: 0;">入室通知</h1>
-                <button class="btn btn-secondary" onclick="logout()" style="background: #6c757d; color: white; border: none; padding: 8px 16px; border-radius: 5px; cursor: pointer; font-size: 12px;">ログアウト</button>
-            </div>
-            <p class="subtitle"><span id="classroomName">-</span> - 3桁IDを入力 または QRコードをスキャン</p>
+            <h1>入室通知</h1>
+            <p class="subtitle"><span id="classroomName">-</span> - 4桁IDを入力またはQRコードをスキャン</p>
 
             <div class="search-section">
                 <div class="search-box">
                     <input
                         type="text"
                         id="studentCodeInput"
-                        placeholder="例: 001"
-                        maxlength="3"
+                        placeholder="例: 0001"
+                        maxlength="4"
                         pattern="[0-9]*"
                         inputmode="numeric"
                         style="font-size: 32px; text-align: center; padding: 20px;">
@@ -253,9 +269,14 @@
                 <div class="name" id="selectedName"></div>
             </div>
 
-            <button id="entryButton" class="entry-button" onclick="notifyEntry()" style="display: none;">
-                入室する
-            </button>
+            <div id="buttonsContainer" class="buttons-container">
+                <button id="entryButton" class="entry-button" onclick="notifyEntry()">
+                    入室する
+                </button>
+                <button id="exitButton" class="exit-button" onclick="notifyExit()">
+                    退室する
+                </button>
+            </div>
 
             <div id="message" class="message"></div>
         </div>
@@ -327,24 +348,24 @@
         document.addEventListener('DOMContentLoaded', () => {
             if (!checkAuth()) return;
 
-            // 3桁ID入力機能
+            // 4桁ID入力機能
             const input = document.getElementById('studentCodeInput');
             input.addEventListener('input', (e) => {
                 // 数字のみ受け付ける
                 e.target.value = e.target.value.replace(/[^0-9]/g, '');
 
-                // 3桁入力されたら自動で生徒を検索
-                if (e.target.value.length === 3) {
+                // 4桁入力されたら自動で生徒を検索
+                if (e.target.value.length === 4) {
                     verifyStudentCode(e.target.value);
                 } else {
-                    // 3桁未満ならリセット
+                    // 4桁未満ならリセット
                     resetSelection();
                 }
             });
 
             // Enterキーでも検索
             input.addEventListener('keypress', (e) => {
-                if (e.key === 'Enter' && e.target.value.length === 3) {
+                if (e.key === 'Enter' && e.target.value.length === 4) {
                     verifyStudentCode(e.target.value);
                 }
             });
@@ -365,7 +386,9 @@
                     selectedStudent = student;
                     document.getElementById('selectedName').textContent = student.name;
                     document.getElementById('selectedInfo').style.display = 'block';
-                    document.getElementById('entryButton').style.display = 'block';
+
+                    // 入退室状態を確認してボタンを切り替え
+                    await updateButtonsByStatus(code);
                 } else {
                     showMessage('IDが見つかりません', 'error');
                     resetSelection();
@@ -373,6 +396,39 @@
             } catch (error) {
                 console.error('エラー:', error);
                 showMessage('エラーが発生しました', 'error');
+            }
+        }
+
+        // 入退室状態を確認してボタンを表示
+        async function updateButtonsByStatus(code) {
+            try {
+                const response = await authFetch(`${API_URL}/entry-status`, {
+                    method: 'POST',
+                    body: JSON.stringify({ student_code: code })
+                });
+
+                const data = await response.json();
+                const entryButton = document.getElementById('entryButton');
+                const exitButton = document.getElementById('exitButton');
+                const buttonsContainer = document.getElementById('buttonsContainer');
+
+                if (data.status === 'entered') {
+                    // 入室中 → 退室ボタンのみ表示
+                    entryButton.style.display = 'none';
+                    exitButton.style.display = 'block';
+                    exitButton.style.flex = '1';
+                } else {
+                    // 未入室または退室済み → 入室ボタンのみ表示
+                    entryButton.style.display = 'block';
+                    entryButton.style.flex = '1';
+                    exitButton.style.display = 'none';
+                }
+
+                buttonsContainer.style.display = 'flex';
+            } catch (error) {
+                console.error('状態確認エラー:', error);
+                // エラー時は両方表示
+                document.getElementById('buttonsContainer').style.display = 'flex';
             }
         }
 
@@ -449,7 +505,7 @@
             // 選択情報を表示
             document.getElementById('selectedName').textContent = selectedStudent.name;
             document.getElementById('selectedInfo').style.display = 'block';
-            document.getElementById('entryButton').style.display = 'block';
+            document.getElementById('buttonsContainer').style.display = 'flex';
 
             // リストを隠す
             setTimeout(hideStudentsList, 300);
@@ -502,6 +558,11 @@
                         playSuccessSound();
                         showMessage(`${selectedStudent.name}さんの入室を通知しました！`, 'success');
 
+                        // ボタンを退室ボタンのみに切り替え
+                        document.getElementById('entryButton').style.display = 'none';
+                        document.getElementById('exitButton').style.display = 'block';
+                        document.getElementById('exitButton').style.flex = '1';
+
                         // リセット
                         setTimeout(() => {
                             resetForm();
@@ -517,14 +578,77 @@
             }
         }
 
+        // 退室通知を送信
+        async function notifyExit() {
+            if (!selectedStudent) return;
+
+            const button = document.getElementById('exitButton');
+            const messageDiv = document.getElementById('message');
+
+            button.disabled = true;
+            button.textContent = '送信中...';
+            messageDiv.style.display = 'none';
+
+            try {
+                const response = await authFetch(`${API_URL}/exit`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        student_code: selectedStudent.student_code
+                    })
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    if (data.alreadyExited) {
+                        // 既に退室済み
+                        const exitTime = new Date(data.exitTime);
+                        const timeStr = exitTime.toLocaleTimeString('ja-JP', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            timeZone: 'Asia/Tokyo'
+                        });
+                        showMessage(`${selectedStudent.name}さんは今日は既に退室済みです（${timeStr}）`, 'error');
+
+                        // リセット
+                        setTimeout(() => {
+                            resetForm();
+                        }, 3000);
+                    } else {
+                        // 新規退室
+                        playSuccessSound();
+                        showMessage(`${selectedStudent.name}さんの退室を通知しました！`, 'success');
+
+                        // ボタンを入室ボタンのみに切り替え
+                        document.getElementById('entryButton').style.display = 'block';
+                        document.getElementById('entryButton').style.flex = '1';
+                        document.getElementById('exitButton').style.display = 'none';
+
+                        // リセット
+                        setTimeout(() => {
+                            resetForm();
+                        }, 2000);
+                    }
+                } else {
+                    throw new Error(data.error || '通知の送信に失敗しました');
+                }
+            } catch (error) {
+                showMessage('エラーが発生しました: ' + error.message, 'error');
+                button.disabled = false;
+                button.textContent = '退室する';
+            }
+        }
+
         // フォームをリセット
         function resetForm() {
             selectedStudent = null;
             document.getElementById('studentCodeInput').value = '';
             document.getElementById('selectedInfo').style.display = 'none';
-            document.getElementById('entryButton').style.display = 'none';
+            document.getElementById('buttonsContainer').style.display = 'none';
             document.getElementById('entryButton').disabled = false;
             document.getElementById('entryButton').textContent = '入室する';
+            document.getElementById('exitButton').disabled = false;
+            document.getElementById('exitButton').textContent = '退室する';
             document.getElementById('message').style.display = 'none';
             document.getElementById('studentCodeInput').focus();
         }
@@ -533,7 +657,7 @@
         function resetSelection() {
             selectedStudent = null;
             document.getElementById('selectedInfo').style.display = 'none';
-            document.getElementById('entryButton').style.display = 'none';
+            document.getElementById('buttonsContainer').style.display = 'none';
         }
 
         // メッセージ表示
@@ -621,8 +745,8 @@
                     // QRコード読み取り成功
                     console.log(`QRコード読み取り: ${decodedText}`);
 
-                    // 3桁の数字かチェック
-                    if (/^\d{3}$/.test(decodedText)) {
+                    // 4桁の数字かチェック
+                    if (/^\d{4}$/.test(decodedText)) {
                         document.getElementById('studentCodeInput').value = decodedText;
                         verifyStudentCode(decodedText);
                         stopQRScanner();

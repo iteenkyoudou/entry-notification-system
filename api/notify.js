@@ -64,8 +64,36 @@ export default {
         return await recordEntry(request, env, corsHeaders);
       }
 
+      if (path === '/exit' && request.method === 'POST') {
+        return await recordExit(request, env, corsHeaders);
+      }
+
+      if (path === '/entry-status' && request.method === 'POST') {
+        return await checkEntryStatus(request, env, corsHeaders);
+      }
+
       if (path === '/history' && request.method === 'GET') {
         return await getHistory(request, env, corsHeaders, url.searchParams);
+      }
+
+      // Stripe Checkout セッション作成
+      if (path === '/create-checkout-session' && request.method === 'POST') {
+        return await createCheckoutSession(request, env, corsHeaders);
+      }
+
+      // Stripe 顧客ポータル
+      if (path === '/create-portal-session' && request.method === 'POST') {
+        return await createPortalSession(request, env, corsHeaders);
+      }
+
+      // Stripe Webhook
+      if (path === '/webhook' && request.method === 'POST') {
+        return await handleWebhook(request, env, corsHeaders);
+      }
+
+      // お問い合わせメール送信
+      if (path === '/contact' && request.method === 'POST') {
+        return await sendContactEmail(request, env, corsHeaders);
       }
 
       return new Response('Not Found', { status: 404, headers: corsHeaders });
@@ -111,8 +139,8 @@ async function createStudent(request, env, corsHeaders) {
   const data = await request.json();
   const { name, name_kana, parent_name, parent_email } = data;
 
-  if (!name || !name_kana || !parent_email) {
-    return new Response(JSON.stringify({ error: '生徒名、ふりがな、保護者のメールアドレスは必須です' }), {
+  if (!name || !parent_email) {
+    return new Response(JSON.stringify({ error: '生徒名と保護者のメールアドレスは必須です' }), {
       status: 400,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' }
     });
@@ -152,14 +180,14 @@ async function createStudent(request, env, corsHeaders) {
     }
   }
 
-  // 3桁の生徒コードを生成（教室内でユニーク）
+  // 4桁の生徒コードを生成（教室内でユニーク）
   let studentCode;
   let attempts = 0;
   const maxAttempts = 100;
 
   while (attempts < maxAttempts) {
-    // 001-999のランダムな3桁コード
-    studentCode = String(Math.floor(Math.random() * 999) + 1).padStart(3, '0');
+    // 0001-9999のランダムな4桁コード
+    studentCode = String(Math.floor(Math.random() * 9999) + 1).padStart(4, '0');
 
     // 既に存在するか確認
     const { results } = await env.DB.prepare(
@@ -223,6 +251,9 @@ async function deleteStudent(request, id, env, corsHeaders) {
 
   // 入室履歴を先に削除（外部キー制約対応）
   await env.DB.prepare('DELETE FROM entry_logs WHERE student_id = ?').bind(id).run();
+
+  // 退室履歴を削除（外部キー制約対応）
+  await env.DB.prepare('DELETE FROM exit_logs WHERE student_id = ?').bind(id).run();
 
   // 生徒を削除
   await env.DB.prepare('DELETE FROM students WHERE id = ? AND classroom_id = ?').bind(id, classroomId).run();
@@ -303,6 +334,32 @@ async function recordEntry(request, env, corsHeaders) {
 
   const student = results[0];
 
+  // 無料プランの場合、6人目以降の生徒は入室できない
+  const { results: classroomResults } = await env.DB.prepare(
+    'SELECT plan FROM classrooms WHERE id = ?'
+  ).bind(classroomId).all();
+
+  const plan = classroomResults.length > 0 ? (classroomResults[0].plan || 'free') : 'free';
+
+  if (plan === 'free') {
+    // 生徒のIDが6番目以降かチェック（created_atで順序を確認）
+    const { results: allStudents } = await env.DB.prepare(
+      'SELECT id FROM students WHERE classroom_id = ? ORDER BY created_at ASC'
+    ).bind(classroomId).all();
+
+    const studentPosition = allStudents.findIndex(s => s.id === student.id) + 1;
+
+    if (studentPosition > 5) {
+      return new Response(JSON.stringify({
+        error: '無料プランでは5名までしか入室できません。有料プラン（月額1,300円）にアップグレードしてください。',
+        limitReached: true
+      }), {
+        status: 403,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    }
+  }
+
   // 今日既に入室済みかチェック
   const { results: todayEntries } = await env.DB.prepare(
     "SELECT * FROM entry_logs WHERE student_id = ? AND DATE(entry_time) = DATE('now')"
@@ -332,10 +389,188 @@ async function recordEntry(request, env, corsHeaders) {
   ).bind(student.id).run();
 
   // メール送信
-  await sendEmail(env, student);
+  await sendEntryEmail(env, student);
 
   return new Response(JSON.stringify({
     success: true,
+    student: {
+      name: student.name,
+      parent_name: student.parent_name
+    }
+  }), {
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+  });
+}
+
+// 退室を記録してメール送信
+async function recordExit(request, env, corsHeaders) {
+  const classroomId = getClassroomIdFromRequest(request);
+  if (!classroomId) {
+    return new Response(JSON.stringify({ error: '認証が必要です' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  const data = await request.json();
+  const { student_code } = data;
+
+  if (!student_code) {
+    return new Response(JSON.stringify({ error: '生徒コードが必要です' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  // 生徒情報を取得（教室IDとコードで確認）
+  const { results } = await env.DB.prepare(
+    'SELECT * FROM students WHERE student_code = ? AND classroom_id = ?'
+  ).bind(student_code, classroomId).all();
+
+  if (results.length === 0) {
+    return new Response(JSON.stringify({ error: '生徒が見つかりません' }), {
+      status: 404,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  const student = results[0];
+
+  // 無料プランの場合、6人目以降の生徒は退室できない
+  const { results: classroomResults } = await env.DB.prepare(
+    'SELECT plan FROM classrooms WHERE id = ?'
+  ).bind(classroomId).all();
+
+  const plan = classroomResults.length > 0 ? (classroomResults[0].plan || 'free') : 'free';
+
+  if (plan === 'free') {
+    // 生徒のIDが6番目以降かチェック（created_atで順序を確認）
+    const { results: allStudents } = await env.DB.prepare(
+      'SELECT id FROM students WHERE classroom_id = ? ORDER BY created_at ASC'
+    ).bind(classroomId).all();
+
+    const studentPosition = allStudents.findIndex(s => s.id === student.id) + 1;
+
+    if (studentPosition > 5) {
+      return new Response(JSON.stringify({
+        error: '無料プランでは5名までしか利用できません。有料プラン（月額1,300円）にアップグレードしてください。',
+        limitReached: true
+      }), {
+        status: 403,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    }
+  }
+
+  // 今日既に退室済みかチェック
+  const { results: todayExits } = await env.DB.prepare(
+    "SELECT * FROM exit_logs WHERE student_id = ? AND DATE(exit_time) = DATE('now')"
+  ).bind(student.id).all();
+
+  if (todayExits.length > 0) {
+    // 既に退室済み
+    const firstExit = todayExits[0];
+    return new Response(JSON.stringify({
+      success: false,
+      alreadyExited: true,
+      message: '今日は既に退室済みです',
+      exitTime: firstExit.exit_time,
+      student: {
+        name: student.name,
+        parent_name: student.parent_name
+      }
+    }), {
+      status: 200,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  // 退室ログを記録
+  await env.DB.prepare(
+    'INSERT INTO exit_logs (student_id) VALUES (?)'
+  ).bind(student.id).run();
+
+  // メール送信
+  await sendExitEmail(env, student);
+
+  return new Response(JSON.stringify({
+    success: true,
+    student: {
+      name: student.name,
+      parent_name: student.parent_name
+    }
+  }), {
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+  });
+}
+
+// 入退室状態を確認
+async function checkEntryStatus(request, env, corsHeaders) {
+  const classroomId = getClassroomIdFromRequest(request);
+  if (!classroomId) {
+    return new Response(JSON.stringify({ error: '認証が必要です' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  const data = await request.json();
+  const { student_code } = data;
+
+  if (!student_code) {
+    return new Response(JSON.stringify({ error: '生徒コードが必要です' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  // 生徒情報を取得
+  const { results } = await env.DB.prepare(
+    'SELECT * FROM students WHERE student_code = ? AND classroom_id = ?'
+  ).bind(student_code, classroomId).all();
+
+  if (results.length === 0) {
+    return new Response(JSON.stringify({ error: '生徒が見つかりません' }), {
+      status: 404,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  const student = results[0];
+
+  // 今日の入室記録を確認
+  const { results: todayEntries } = await env.DB.prepare(
+    "SELECT * FROM entry_logs WHERE student_id = ? AND DATE(entry_time) = DATE('now') ORDER BY entry_time DESC LIMIT 1"
+  ).bind(student.id).all();
+
+  // 今日の退室記録を確認
+  const { results: todayExits } = await env.DB.prepare(
+    "SELECT * FROM exit_logs WHERE student_id = ? AND DATE(exit_time) = DATE('now') ORDER BY exit_time DESC LIMIT 1"
+  ).bind(student.id).all();
+
+  // 状態判定
+  let status = 'not_entered'; // 未入室
+
+  if (todayEntries.length > 0 && todayExits.length === 0) {
+    // 入室済み、未退室
+    status = 'entered';
+  } else if (todayEntries.length > 0 && todayExits.length > 0) {
+    // 入室も退室もある場合は、最後のタイムスタンプで判定
+    const lastEntry = new Date(todayEntries[0].entry_time);
+    const lastExit = new Date(todayExits[0].exit_time);
+
+    if (lastEntry > lastExit) {
+      status = 'entered';
+    } else {
+      status = 'exited';
+    }
+  } else if (todayExits.length > 0) {
+    // 退室のみ（通常はありえない）
+    status = 'exited';
+  }
+
+  return new Response(JSON.stringify({
+    status: status,
     student: {
       name: student.name,
       parent_name: student.parent_name
@@ -404,8 +639,8 @@ async function getHistory(request, env, corsHeaders, searchParams) {
   });
 }
 
-// Resendでメール送信
-async function sendEmail(env, student) {
+// Resendで入室メール送信
+async function sendEntryEmail(env, student) {
   const timestamp = new Date();
   const formattedTime = timestamp.toLocaleString('ja-JP', {
     timeZone: 'Asia/Tokyo',
@@ -435,7 +670,48 @@ async function sendEmail(env, student) {
 ※このメールは自動送信されています。
 
 ---
-入室通知システム`
+入室通知システム「今着いた。」`
+    })
+  });
+
+  if (!response.ok) {
+    const error = await response.text();
+    throw new Error('メール送信に失敗しました: ' + error);
+  }
+}
+
+// Resendで退室メール送信
+async function sendExitEmail(env, student) {
+  const timestamp = new Date();
+  const formattedTime = timestamp.toLocaleString('ja-JP', {
+    timeZone: 'Asia/Tokyo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${env.RESEND_API_KEY}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      from: env.FROM_EMAIL,
+      to: [student.parent_email],
+      subject: `【退室通知】${student.name}さんが退室しました`,
+      text: `${student.parent_name || '保護者'} 様
+
+お子様の ${student.name} さんが教室から退室しました。
+
+退室時刻: ${formattedTime}
+
+※このメールは自動送信されています。
+
+---
+入室通知システム「今着いた。」`
     })
   });
 
@@ -653,6 +929,70 @@ async function createCheckoutSession(request, env, corsHeaders) {
   }
 }
 
+// Stripeカスタマーポータルセッション作成
+async function createPortalSession(request, env, corsHeaders) {
+  try {
+    const classroomId = getClassroomIdFromRequest(request);
+    if (!classroomId) {
+      return new Response(JSON.stringify({ error: '認証が必要です' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    }
+
+    // 教室情報を取得
+    const { results: classrooms } = await env.DB.prepare(
+      'SELECT * FROM classrooms WHERE id = ?'
+    ).bind(classroomId).all();
+
+    if (classrooms.length === 0) {
+      throw new Error('教室が見つかりません');
+    }
+
+    const classroom = classrooms[0];
+
+    if (!classroom.stripe_customer_id) {
+      return new Response(JSON.stringify({ error: 'サブスクリプションが見つかりません' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    }
+
+    // Stripeカスタマーポータルセッションを作成
+    const portalData = {
+      'customer': classroom.stripe_customer_id,
+      'return_url': `${env.FRONTEND_URL || 'https://entry-notification.pages.dev'}/admin.html`
+    };
+
+    const stripeResponse = await fetch('https://api.stripe.com/v1/billing_portal/sessions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${env.STRIPE_SECRET_KEY}`,
+        'Content-Type': 'application/x-www-form-urlencoded'
+      },
+      body: new URLSearchParams(portalData)
+    });
+
+    if (!stripeResponse.ok) {
+      const error = await stripeResponse.text();
+      console.error('Stripe APIエラー:', error);
+      throw new Error(`ポータルセッションの作成に失敗しました: ${error}`);
+    }
+
+    const session = await stripeResponse.json();
+
+    return new Response(JSON.stringify({ url: session.url }), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  } catch (error) {
+    console.error('ポータルセッション作成エラー:', error);
+    return new Response(JSON.stringify({ error: error.message }), {
+      status: 500,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+}
+
 // Stripe Webhookハンドラー
 async function handleStripeWebhook(request, env) {
   const body = await request.text();
@@ -711,4 +1051,60 @@ async function handleStripeWebhook(request, env) {
   return new Response(JSON.stringify({ received: true }), {
     headers: { 'Content-Type': 'application/json' }
   });
+}
+
+// お問い合わせメール送信
+async function sendContactEmail(request, env, corsHeaders) {
+  try {
+    const data = await request.json();
+    const { subject, message, email, classroomName } = data;
+
+    if (!subject || !message || !email) {
+      return new Response(JSON.stringify({ error: '必須項目を入力してください' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    }
+
+    // Resend APIでメール送信
+    const emailData = {
+      from: env.FROM_EMAIL,
+      to: 'takefumitopstair@gmail.com',
+      subject: `【お問い合わせ】${subject}`,
+      html: `
+        <h2>お問い合わせがありました</h2>
+        <p><strong>件名:</strong> ${subject}</p>
+        <p><strong>教室名:</strong> ${classroomName || '未設定'}</p>
+        <p><strong>返信先メールアドレス:</strong> ${email}</p>
+        <hr>
+        <h3>お問い合わせ内容:</h3>
+        <p style="white-space: pre-wrap;">${message}</p>
+      `
+    };
+
+    const resendResponse = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(emailData)
+    });
+
+    if (!resendResponse.ok) {
+      const error = await resendResponse.text();
+      console.error('Resend APIエラー:', error);
+      throw new Error('メール送信に失敗しました');
+    }
+
+    return new Response(JSON.stringify({ success: true, message: 'お問い合わせを送信しました' }), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  } catch (error) {
+    console.error('お問い合わせメール送信エラー:', error);
+    return new Response(JSON.stringify({ error: error.message }), {
+      status: 500,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
 }
