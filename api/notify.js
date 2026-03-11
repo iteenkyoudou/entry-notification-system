@@ -29,6 +29,11 @@ export default {
         return await login(request, env, corsHeaders);
       }
 
+      // パスワード変更
+      if (path === '/auth/change-password' && request.method === 'POST') {
+        return await changePassword(request, env, corsHeaders);
+      }
+
       if (path === '/students' && request.method === 'GET') {
         return await getStudents(request, env, corsHeaders);
       }
@@ -94,6 +99,25 @@ export default {
       // お問い合わせメール送信
       if (path === '/contact' && request.method === 'POST') {
         return await sendContactEmail(request, env, corsHeaders);
+      }
+
+      // チャイムスケジュール
+      if (path === '/chime-schedules' && request.method === 'GET') {
+        return await getChimeSchedules(request, env, corsHeaders);
+      }
+
+      if (path === '/chime-schedules' && request.method === 'POST') {
+        return await createChimeSchedule(request, env, corsHeaders);
+      }
+
+      if (path.startsWith('/chime-schedules/') && request.method === 'PUT') {
+        const id = path.split('/')[2];
+        return await updateChimeSchedule(request, id, env, corsHeaders);
+      }
+
+      if (path.startsWith('/chime-schedules/') && request.method === 'DELETE') {
+        const id = path.split('/')[2];
+        return await deleteChimeSchedule(request, id, env, corsHeaders);
       }
 
       return new Response('Not Found', { status: 404, headers: corsHeaders });
@@ -388,11 +412,20 @@ async function recordEntry(request, env, corsHeaders) {
     'INSERT INTO entry_logs (student_id) VALUES (?)'
   ).bind(student.id).run();
 
-  // メール送信
-  await sendEntryEmail(env, student);
+  // メール送信（失敗しても入室記録は成功とする）
+  let emailSent = false;
+  try {
+    if (env.RESEND_API_KEY && env.FROM_EMAIL) {
+      await sendEntryEmail(env, student);
+      emailSent = true;
+    }
+  } catch (e) {
+    console.error('入室メール送信エラー:', e.message);
+  }
 
   return new Response(JSON.stringify({
     success: true,
+    emailSent,
     student: {
       name: student.name,
       parent_name: student.parent_name
@@ -490,11 +523,20 @@ async function recordExit(request, env, corsHeaders) {
     'INSERT INTO exit_logs (student_id) VALUES (?)'
   ).bind(student.id).run();
 
-  // メール送信
-  await sendExitEmail(env, student);
+  // メール送信（失敗しても退室記録は成功とする）
+  let emailSent = false;
+  try {
+    if (env.RESEND_API_KEY && env.FROM_EMAIL) {
+      await sendExitEmail(env, student);
+      emailSent = true;
+    }
+  } catch (e) {
+    console.error('退室メール送信エラー:', e.message);
+  }
 
   return new Response(JSON.stringify({
     success: true,
+    emailSent,
     student: {
       name: student.name,
       parent_name: student.parent_name
@@ -743,7 +785,7 @@ async function verifyPassword(password, hash) {
 async function generateToken(classroomId) {
   const payload = {
     classroomId,
-    exp: Date.now() + (24 * 60 * 60 * 1000) // 24時間有効
+    exp: Date.now() + (365 * 24 * 60 * 60 * 1000) // 1年間有効
   };
   return btoa(JSON.stringify(payload));
 }
@@ -815,6 +857,74 @@ async function signup(request, env, corsHeaders) {
   });
 }
 
+// ログイン試行回数の設定
+const MAX_LOGIN_ATTEMPTS = 5;  // 最大試行回数
+const LOCKOUT_DURATION_MINUTES = 15;  // ロック時間（分）
+
+// ログイン試行回数をチェック
+async function checkLoginAttempts(email, env) {
+  const { results } = await env.DB.prepare(
+    'SELECT attempt_count, locked_until FROM login_attempts WHERE email = ?'
+  ).bind(email).all();
+
+  if (results.length === 0) {
+    return { isLocked: false, attemptsRemaining: MAX_LOGIN_ATTEMPTS };
+  }
+
+  const record = results[0];
+
+  // ロック中かチェック
+  if (record.locked_until) {
+    const lockedUntil = new Date(record.locked_until);
+    if (lockedUntil > new Date()) {
+      const remainingMinutes = Math.ceil((lockedUntil - new Date()) / (1000 * 60));
+      return { isLocked: true, remainingMinutes };
+    }
+  }
+
+  return {
+    isLocked: false,
+    attemptsRemaining: MAX_LOGIN_ATTEMPTS - record.attempt_count
+  };
+}
+
+// ログイン失敗を記録
+async function recordLoginFailure(email, env) {
+  const { results } = await env.DB.prepare(
+    'SELECT id, attempt_count FROM login_attempts WHERE email = ?'
+  ).bind(email).all();
+
+  const now = new Date().toISOString();
+
+  if (results.length === 0) {
+    // 新規レコード作成
+    await env.DB.prepare(
+      'INSERT INTO login_attempts (email, attempt_count, last_attempt) VALUES (?, 1, ?)'
+    ).bind(email, now).run();
+  } else {
+    const newCount = results[0].attempt_count + 1;
+    let lockedUntil = null;
+
+    // 最大試行回数に達したらロック
+    if (newCount >= MAX_LOGIN_ATTEMPTS) {
+      const lockTime = new Date();
+      lockTime.setMinutes(lockTime.getMinutes() + LOCKOUT_DURATION_MINUTES);
+      lockedUntil = lockTime.toISOString();
+    }
+
+    await env.DB.prepare(
+      'UPDATE login_attempts SET attempt_count = ?, last_attempt = ?, locked_until = ? WHERE email = ?'
+    ).bind(newCount, now, lockedUntil, email).run();
+  }
+}
+
+// ログイン成功時に試行回数をリセット
+async function resetLoginAttempts(email, env) {
+  await env.DB.prepare(
+    'DELETE FROM login_attempts WHERE email = ?'
+  ).bind(email).run();
+}
+
 // ログイン
 async function login(request, env, corsHeaders) {
   const data = await request.json();
@@ -827,12 +937,25 @@ async function login(request, env, corsHeaders) {
     });
   }
 
+  // ログイン試行回数をチェック
+  const attemptStatus = await checkLoginAttempts(email, env);
+  if (attemptStatus.isLocked) {
+    return new Response(JSON.stringify({
+      error: `アカウントがロックされています。${attemptStatus.remainingMinutes}分後に再試行してください。`
+    }), {
+      status: 429,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
   // 教室を検索
   const { results } = await env.DB.prepare(
     'SELECT id, name, email, password_hash FROM classrooms WHERE email = ?'
   ).bind(email).all();
 
   if (results.length === 0) {
+    // 失敗を記録
+    await recordLoginFailure(email, env);
     return new Response(JSON.stringify({ error: 'メールアドレスまたはパスワードが正しくありません' }), {
       status: 401,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' }
@@ -844,11 +967,16 @@ async function login(request, env, corsHeaders) {
   // パスワード検証
   const isValid = await verifyPassword(password, classroom.password_hash);
   if (!isValid) {
+    // 失敗を記録
+    await recordLoginFailure(email, env);
     return new Response(JSON.stringify({ error: 'メールアドレスまたはパスワードが正しくありません' }), {
       status: 401,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' }
     });
   }
+
+  // ログイン成功: 試行回数をリセット
+  await resetLoginAttempts(email, env);
 
   // トークン生成
   const token = await generateToken(classroom.id);
@@ -857,6 +985,113 @@ async function login(request, env, corsHeaders) {
     success: true,
     token,
     classroom: { id: classroom.id, name: classroom.name, email: classroom.email }
+  }), {
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+  });
+}
+
+// パスワード変更
+async function changePassword(request, env, corsHeaders) {
+  // 認証チェック
+  const classroomId = getClassroomIdFromRequest(request);
+  if (!classroomId) {
+    return new Response(JSON.stringify({ error: '認証が必要です' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  const data = await request.json();
+  const { currentPassword, newPassword } = data;
+
+  if (!currentPassword || !newPassword) {
+    return new Response(JSON.stringify({ error: '現在のパスワードと新しいパスワードは必須です' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  if (newPassword.length < 6) {
+    return new Response(JSON.stringify({ error: 'パスワードは6文字以上で入力してください' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  // 教室情報を取得
+  const { results } = await env.DB.prepare(
+    'SELECT id, name, email, password_hash FROM classrooms WHERE id = ?'
+  ).bind(classroomId).all();
+
+  if (results.length === 0) {
+    return new Response(JSON.stringify({ error: '教室が見つかりません' }), {
+      status: 404,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  const classroom = results[0];
+
+  // 現在のパスワードを検証
+  const isValid = await verifyPassword(currentPassword, classroom.password_hash);
+  if (!isValid) {
+    return new Response(JSON.stringify({ error: '現在のパスワードが正しくありません' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  // 新しいパスワードをハッシュ化して更新
+  const newPasswordHash = await hashPassword(newPassword);
+  await env.DB.prepare(
+    'UPDATE classrooms SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+  ).bind(newPasswordHash, classroomId).run();
+
+  // パスワード変更通知メールを送信
+  try {
+    const now = new Date();
+    const jstTime = new Intl.DateTimeFormat('ja-JP', {
+      timeZone: 'Asia/Tokyo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit'
+    }).format(now);
+
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        from: env.FROM_EMAIL,
+        to: classroom.email,
+        subject: '【今着いた。】パスワードが変更されました',
+        html: `
+          <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">
+            <h2 style="color: #333;">パスワード変更のお知らせ</h2>
+            <p>${classroom.name} 様</p>
+            <p>お客様のアカウントのパスワードが変更されました。</p>
+            <p><strong>変更日時:</strong> ${jstTime}</p>
+            <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;">
+            <p style="color: #e74c3c;"><strong>この変更に心当たりがない場合</strong></p>
+            <p>第三者によってパスワードが変更された可能性があります。すぐにサポートまでご連絡ください。</p>
+            <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;">
+            <p style="color: #888; font-size: 12px;">このメールは「今着いた。」入室通知システムから自動送信されています。</p>
+          </div>
+        `
+      })
+    });
+  } catch (emailError) {
+    console.error('パスワード変更通知メール送信エラー:', emailError);
+    // メール送信失敗してもパスワード変更は成功とする
+  }
+
+  return new Response(JSON.stringify({
+    success: true,
+    message: 'パスワードが変更されました'
   }), {
     headers: { ...corsHeaders, 'Content-Type': 'application/json' }
   });
@@ -1050,6 +1285,171 @@ async function handleStripeWebhook(request, env) {
 
   return new Response(JSON.stringify({ received: true }), {
     headers: { 'Content-Type': 'application/json' }
+  });
+}
+
+// ========== チャイムスケジュール ==========
+
+// チャイムスケジュール一覧取得
+async function getChimeSchedules(request, env, corsHeaders) {
+  const classroomId = getClassroomIdFromRequest(request);
+  if (!classroomId) {
+    return new Response(JSON.stringify({ error: '認証が必要です' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  const { results } = await env.DB.prepare(
+    'SELECT * FROM chime_schedules WHERE classroom_id = ? ORDER BY time ASC'
+  ).bind(classroomId).all();
+
+  const schedules = results.map(s => ({
+    ...s,
+    enabled: s.enabled === 1
+  }));
+
+  return new Response(JSON.stringify(schedules), {
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+  });
+}
+
+// チャイムスケジュール作成
+async function createChimeSchedule(request, env, corsHeaders) {
+  const classroomId = getClassroomIdFromRequest(request);
+  if (!classroomId) {
+    return new Response(JSON.stringify({ error: '認証が必要です' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  const body = await request.json();
+
+  // 時刻バリデーション
+  const timeRegex = /^([01]\d|2[0-3]):([0-5]\d)$/;
+  if (!body.time || !timeRegex.test(body.time)) {
+    return new Response(JSON.stringify({ error: '時刻の形式が正しくありません (HH:MM)' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  // 曜日バリデーション
+  const validDays = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+  if (!body.days) {
+    return new Response(JSON.stringify({ error: '曜日を指定してください' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+  const days = body.days.split(',');
+  if (days.length === 0 || !days.every(d => validDays.includes(d))) {
+    return new Response(JSON.stringify({ error: '曜日の指定が正しくありません' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  // 件数制限（最大50件）
+  const { results: countResults } = await env.DB.prepare(
+    'SELECT COUNT(*) as count FROM chime_schedules WHERE classroom_id = ?'
+  ).bind(classroomId).all();
+
+  if (countResults[0].count >= 50) {
+    return new Response(JSON.stringify({ error: 'スケジュールは最大50件まで登録できます' }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  const label = (body.label || '').substring(0, 50);
+  const enabled = body.enabled !== false ? 1 : 0;
+
+  const result = await env.DB.prepare(
+    'INSERT INTO chime_schedules (classroom_id, time, days, label, enabled) VALUES (?, ?, ?, ?, ?)'
+  ).bind(classroomId, body.time, body.days, label, enabled).run();
+
+  const { results: created } = await env.DB.prepare(
+    'SELECT * FROM chime_schedules WHERE id = ?'
+  ).bind(result.meta.last_row_id).all();
+
+  return new Response(JSON.stringify({ ...created[0], enabled: created[0].enabled === 1 }), {
+    status: 201,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+  });
+}
+
+// チャイムスケジュール更新
+async function updateChimeSchedule(request, id, env, corsHeaders) {
+  const classroomId = getClassroomIdFromRequest(request);
+  if (!classroomId) {
+    return new Response(JSON.stringify({ error: '認証が必要です' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  // 所有権チェック
+  const { results: existing } = await env.DB.prepare(
+    'SELECT * FROM chime_schedules WHERE id = ? AND classroom_id = ?'
+  ).bind(id, classroomId).all();
+
+  if (existing.length === 0) {
+    return new Response(JSON.stringify({ error: 'スケジュールが見つかりません' }), {
+      status: 404,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  const body = await request.json();
+  const current = existing[0];
+
+  const time = body.time || current.time;
+  const days = body.days || current.days;
+  const label = body.label !== undefined ? body.label.substring(0, 50) : current.label;
+  const enabled = body.enabled !== undefined ? (body.enabled ? 1 : 0) : current.enabled;
+
+  await env.DB.prepare(
+    "UPDATE chime_schedules SET time = ?, days = ?, label = ?, enabled = ?, updated_at = datetime('now') WHERE id = ? AND classroom_id = ?"
+  ).bind(time, days, label, enabled, id, classroomId).run();
+
+  const { results: updated } = await env.DB.prepare(
+    'SELECT * FROM chime_schedules WHERE id = ?'
+  ).bind(id).all();
+
+  return new Response(JSON.stringify({ ...updated[0], enabled: updated[0].enabled === 1 }), {
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+  });
+}
+
+// チャイムスケジュール削除
+async function deleteChimeSchedule(request, id, env, corsHeaders) {
+  const classroomId = getClassroomIdFromRequest(request);
+  if (!classroomId) {
+    return new Response(JSON.stringify({ error: '認証が必要です' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  const { results: existing } = await env.DB.prepare(
+    'SELECT * FROM chime_schedules WHERE id = ? AND classroom_id = ?'
+  ).bind(id, classroomId).all();
+
+  if (existing.length === 0) {
+    return new Response(JSON.stringify({ error: 'スケジュールが見つかりません' }), {
+      status: 404,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  await env.DB.prepare(
+    'DELETE FROM chime_schedules WHERE id = ? AND classroom_id = ?'
+  ).bind(id, classroomId).run();
+
+  return new Response(JSON.stringify({ success: true }), {
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' }
   });
 }
 

@@ -1,12 +1,13 @@
 name = "entry-notification"
 main = "notify.js"
 compatibility_date = "2024-01-01"
+account_id = "319b7afc1040ce8f31915358a765c33c"
 
 # D1データベース
 [[d1_databases]]
 binding = "DB"
 database_name = "entry-notification-db"
-database_id = "3a72691f-3914-43ae-b81b-bbbf8547af30"
+database_id = "de473fcf-d229-488e-8f44-f2792a1acea8"
 
 # 環境変数（デプロイ時に設定）
 # wrangler secret put RESEND_API_KEY
