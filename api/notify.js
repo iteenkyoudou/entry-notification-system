@@ -101,6 +101,15 @@ export default {
         return await sendContactEmail(request, env, corsHeaders);
       }
 
+      // メール設定
+      if (path === '/email-settings' && request.method === 'GET') {
+        return await getEmailSettings(request, env, corsHeaders);
+      }
+
+      if (path === '/email-settings' && request.method === 'PUT') {
+        return await updateEmailSettings(request, env, corsHeaders);
+      }
+
       // チャイムスケジュール
       if (path === '/chime-schedules' && request.method === 'GET') {
         return await getChimeSchedules(request, env, corsHeaders);
@@ -358,9 +367,9 @@ async function recordEntry(request, env, corsHeaders) {
 
   const student = results[0];
 
-  // 教室情報を取得
+  // 教室情報を取得（メール設定含む）
   const { results: classroomResults } = await env.DB.prepare(
-    'SELECT name, plan FROM classrooms WHERE id = ?'
+    'SELECT name, plan, sender_name, entry_email_subject, entry_email_body, exit_email_subject, exit_email_body FROM classrooms WHERE id = ?'
   ).bind(classroomId).all();
 
   const classroom = classroomResults.length > 0 ? classroomResults[0] : {};
@@ -418,7 +427,12 @@ async function recordEntry(request, env, corsHeaders) {
   let emailSent = false;
   try {
     if (env.RESEND_API_KEY && env.FROM_EMAIL) {
-      await sendEntryEmail(env, student, classroomName);
+      const emailSettings = {
+        sender_name: classroom.sender_name,
+        entry_email_subject: classroom.entry_email_subject,
+        entry_email_body: classroom.entry_email_body
+      };
+      await sendEntryEmail(env, student, classroomName, emailSettings);
       emailSent = true;
     }
   } catch (e) {
@@ -471,9 +485,9 @@ async function recordExit(request, env, corsHeaders) {
 
   const student = results[0];
 
-  // 教室情報を取得
+  // 教室情報を取得（メール設定含む）
   const { results: classroomResults } = await env.DB.prepare(
-    'SELECT name, plan FROM classrooms WHERE id = ?'
+    'SELECT name, plan, sender_name, entry_email_subject, entry_email_body, exit_email_subject, exit_email_body FROM classrooms WHERE id = ?'
   ).bind(classroomId).all();
 
   const classroom = classroomResults.length > 0 ? classroomResults[0] : {};
@@ -531,7 +545,12 @@ async function recordExit(request, env, corsHeaders) {
   let emailSent = false;
   try {
     if (env.RESEND_API_KEY && env.FROM_EMAIL) {
-      await sendExitEmail(env, student, classroomName);
+      const emailSettings = {
+        sender_name: classroom.sender_name,
+        exit_email_subject: classroom.exit_email_subject,
+        exit_email_body: classroom.exit_email_body
+      };
+      await sendExitEmail(env, student, classroomName, emailSettings);
       emailSent = true;
     }
   } catch (e) {
@@ -685,8 +704,69 @@ async function getHistory(request, env, corsHeaders, searchParams) {
   });
 }
 
+// メール設定を取得
+async function getEmailSettings(request, env, corsHeaders) {
+  const classroomId = getClassroomIdFromRequest(request);
+  if (!classroomId) {
+    return new Response(JSON.stringify({ error: '認証が必要です' }), {
+      status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  const { results } = await env.DB.prepare(
+    'SELECT sender_name, entry_email_subject, entry_email_body, exit_email_subject, exit_email_body, name FROM classrooms WHERE id = ?'
+  ).bind(classroomId).all();
+
+  const row = results[0] || {};
+  return new Response(JSON.stringify({
+    sender_name: row.sender_name || '',
+    entry_email_subject: row.entry_email_subject || '',
+    entry_email_body: row.entry_email_body || '',
+    exit_email_subject: row.exit_email_subject || '',
+    exit_email_body: row.exit_email_body || '',
+    classroom_name: row.name || ''
+  }), {
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+  });
+}
+
+// メール設定を更新
+async function updateEmailSettings(request, env, corsHeaders) {
+  const classroomId = getClassroomIdFromRequest(request);
+  if (!classroomId) {
+    return new Response(JSON.stringify({ error: '認証が必要です' }), {
+      status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  }
+
+  const data = await request.json();
+  await env.DB.prepare(
+    'UPDATE classrooms SET sender_name = ?, entry_email_subject = ?, entry_email_body = ?, exit_email_subject = ?, exit_email_body = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+  ).bind(
+    data.sender_name || null,
+    data.entry_email_subject || null,
+    data.entry_email_body || null,
+    data.exit_email_subject || null,
+    data.exit_email_body || null,
+    classroomId
+  ).run();
+
+  return new Response(JSON.stringify({ success: true }), {
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+  });
+}
+
+// テンプレートの変数を置換
+function applyTemplate(template, vars) {
+  return template
+    .replace(/\{student_name\}/g, vars.student_name || '')
+    .replace(/\{parent_name\}/g, vars.parent_name || '')
+    .replace(/\{classroom_name\}/g, vars.classroom_name || '')
+    .replace(/\{time\}/g, vars.time || '');
+}
+
 // Resendで入室メール送信
-async function sendEntryEmail(env, student, classroomName) {
+async function sendEntryEmail(env, student, classroomName, emailSettings) {
   const timestamp = new Date();
   const formattedTime = timestamp.toLocaleString('ja-JP', {
     timeZone: 'Asia/Tokyo',
@@ -697,6 +777,21 @@ async function sendEntryEmail(env, student, classroomName) {
     minute: '2-digit'
   });
 
+  const vars = {
+    student_name: student.name,
+    parent_name: student.parent_name || '保護者',
+    classroom_name: classroomName,
+    time: formattedTime
+  };
+
+  const senderName = emailSettings.sender_name || classroomName;
+  const subject = emailSettings.entry_email_subject
+    ? applyTemplate(emailSettings.entry_email_subject, vars)
+    : `【入室通知】${student.name}さんが${classroomName}に入室しました`;
+  const body = emailSettings.entry_email_body
+    ? applyTemplate(emailSettings.entry_email_body, vars)
+    : `${student.parent_name || '保護者'} 様\n\nお子様の ${student.name} さんが「${classroomName}」に入室しました。\n\n入室時刻: ${formattedTime}\n\n※このメールは「${classroomName}」の入室通知システムから自動送信されています。\n\n---\n入室通知システム「今着いた。」`;
+
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
@@ -704,19 +799,10 @@ async function sendEntryEmail(env, student, classroomName) {
       'Content-Type': 'application/json'
     },
     body: JSON.stringify({
-      from: `${classroomName} <${env.FROM_EMAIL}>`,
+      from: `${senderName} <${env.FROM_EMAIL}>`,
       to: [student.parent_email],
-      subject: `【入室通知】${student.name}さんが${classroomName}に入室しました`,
-      text: `${student.parent_name || '保護者'} 様
-
-お子様の ${student.name} さんが「${classroomName}」に入室しました。
-
-入室時刻: ${formattedTime}
-
-※このメールは「${classroomName}」の入室通知システムから自動送信されています。
-
----
-入室通知システム「今着いた。」`
+      subject: subject,
+      text: body
     })
   });
 
@@ -727,7 +813,7 @@ async function sendEntryEmail(env, student, classroomName) {
 }
 
 // Resendで退室メール送信
-async function sendExitEmail(env, student, classroomName) {
+async function sendExitEmail(env, student, classroomName, emailSettings) {
   const timestamp = new Date();
   const formattedTime = timestamp.toLocaleString('ja-JP', {
     timeZone: 'Asia/Tokyo',
@@ -738,6 +824,21 @@ async function sendExitEmail(env, student, classroomName) {
     minute: '2-digit'
   });
 
+  const vars = {
+    student_name: student.name,
+    parent_name: student.parent_name || '保護者',
+    classroom_name: classroomName,
+    time: formattedTime
+  };
+
+  const senderName = emailSettings.sender_name || classroomName;
+  const subject = emailSettings.exit_email_subject
+    ? applyTemplate(emailSettings.exit_email_subject, vars)
+    : `【退室通知】${student.name}さんが${classroomName}から退室しました`;
+  const body = emailSettings.exit_email_body
+    ? applyTemplate(emailSettings.exit_email_body, vars)
+    : `${student.parent_name || '保護者'} 様\n\nお子様の ${student.name} さんが「${classroomName}」から退室しました。\n\n退室時刻: ${formattedTime}\n\n※このメールは「${classroomName}」の入室通知システムから自動送信されています。\n\n---\n入室通知システム「今着いた。」`;
+
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
@@ -745,19 +846,10 @@ async function sendExitEmail(env, student, classroomName) {
       'Content-Type': 'application/json'
     },
     body: JSON.stringify({
-      from: `${classroomName} <${env.FROM_EMAIL}>`,
+      from: `${senderName} <${env.FROM_EMAIL}>`,
       to: [student.parent_email],
-      subject: `【退室通知】${student.name}さんが${classroomName}から退室しました`,
-      text: `${student.parent_name || '保護者'} 様
-
-お子様の ${student.name} さんが「${classroomName}」から退室しました。
-
-退室時刻: ${formattedTime}
-
-※このメールは「${classroomName}」の入室通知システムから自動送信されています。
-
----
-入室通知システム「今着いた。」`
+      subject: subject,
+      text: body
     })
   });
 
