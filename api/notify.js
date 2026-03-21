@@ -358,15 +358,17 @@ async function recordEntry(request, env, corsHeaders) {
 
   const student = results[0];
 
-  // 無料プランの場合、6人目以降の生徒は入室できない
+  // 教室情報を取得
   const { results: classroomResults } = await env.DB.prepare(
-    'SELECT plan FROM classrooms WHERE id = ?'
+    'SELECT name, plan FROM classrooms WHERE id = ?'
   ).bind(classroomId).all();
 
-  const plan = classroomResults.length > 0 ? (classroomResults[0].plan || 'free') : 'free';
+  const classroom = classroomResults.length > 0 ? classroomResults[0] : {};
+  const plan = classroom.plan || 'free';
+  const classroomName = classroom.name || '教室';
 
   if (plan === 'free') {
-    // 生徒のIDが6番目以降かチェック（created_atで順序を確認）
+    // 無料プランの場合、6人目以降の生徒は入室できない
     const { results: allStudents } = await env.DB.prepare(
       'SELECT id FROM students WHERE classroom_id = ? ORDER BY created_at ASC'
     ).bind(classroomId).all();
@@ -416,7 +418,7 @@ async function recordEntry(request, env, corsHeaders) {
   let emailSent = false;
   try {
     if (env.RESEND_API_KEY && env.FROM_EMAIL) {
-      await sendEntryEmail(env, student);
+      await sendEntryEmail(env, student, classroomName);
       emailSent = true;
     }
   } catch (e) {
@@ -469,15 +471,17 @@ async function recordExit(request, env, corsHeaders) {
 
   const student = results[0];
 
-  // 無料プランの場合、6人目以降の生徒は退室できない
+  // 教室情報を取得
   const { results: classroomResults } = await env.DB.prepare(
-    'SELECT plan FROM classrooms WHERE id = ?'
+    'SELECT name, plan FROM classrooms WHERE id = ?'
   ).bind(classroomId).all();
 
-  const plan = classroomResults.length > 0 ? (classroomResults[0].plan || 'free') : 'free';
+  const classroom = classroomResults.length > 0 ? classroomResults[0] : {};
+  const plan = classroom.plan || 'free';
+  const classroomName = classroom.name || '教室';
 
   if (plan === 'free') {
-    // 生徒のIDが6番目以降かチェック（created_atで順序を確認）
+    // 無料プランの場合、6人目以降の生徒は退室できない
     const { results: allStudents } = await env.DB.prepare(
       'SELECT id FROM students WHERE classroom_id = ? ORDER BY created_at ASC'
     ).bind(classroomId).all();
@@ -527,7 +531,7 @@ async function recordExit(request, env, corsHeaders) {
   let emailSent = false;
   try {
     if (env.RESEND_API_KEY && env.FROM_EMAIL) {
-      await sendExitEmail(env, student);
+      await sendExitEmail(env, student, classroomName);
       emailSent = true;
     }
   } catch (e) {
@@ -682,7 +686,7 @@ async function getHistory(request, env, corsHeaders, searchParams) {
 }
 
 // Resendで入室メール送信
-async function sendEntryEmail(env, student) {
+async function sendEntryEmail(env, student, classroomName) {
   const timestamp = new Date();
   const formattedTime = timestamp.toLocaleString('ja-JP', {
     timeZone: 'Asia/Tokyo',
@@ -700,16 +704,16 @@ async function sendEntryEmail(env, student) {
       'Content-Type': 'application/json'
     },
     body: JSON.stringify({
-      from: env.FROM_EMAIL,
+      from: `${classroomName} <${env.FROM_EMAIL}>`,
       to: [student.parent_email],
-      subject: `【入室通知】${student.name}さんが入室しました`,
+      subject: `【入室通知】${student.name}さんが${classroomName}に入室しました`,
       text: `${student.parent_name || '保護者'} 様
 
-お子様の ${student.name} さんが教室に入室しました。
+お子様の ${student.name} さんが「${classroomName}」に入室しました。
 
 入室時刻: ${formattedTime}
 
-※このメールは自動送信されています。
+※このメールは「${classroomName}」の入室通知システムから自動送信されています。
 
 ---
 入室通知システム「今着いた。」`
@@ -723,7 +727,7 @@ async function sendEntryEmail(env, student) {
 }
 
 // Resendで退室メール送信
-async function sendExitEmail(env, student) {
+async function sendExitEmail(env, student, classroomName) {
   const timestamp = new Date();
   const formattedTime = timestamp.toLocaleString('ja-JP', {
     timeZone: 'Asia/Tokyo',
@@ -741,16 +745,16 @@ async function sendExitEmail(env, student) {
       'Content-Type': 'application/json'
     },
     body: JSON.stringify({
-      from: env.FROM_EMAIL,
+      from: `${classroomName} <${env.FROM_EMAIL}>`,
       to: [student.parent_email],
-      subject: `【退室通知】${student.name}さんが退室しました`,
+      subject: `【退室通知】${student.name}さんが${classroomName}から退室しました`,
       text: `${student.parent_name || '保護者'} 様
 
-お子様の ${student.name} さんが教室から退室しました。
+お子様の ${student.name} さんが「${classroomName}」から退室しました。
 
 退室時刻: ${formattedTime}
 
-※このメールは自動送信されています。
+※このメールは「${classroomName}」の入室通知システムから自動送信されています。
 
 ---
 入室通知システム「今着いた。」`
