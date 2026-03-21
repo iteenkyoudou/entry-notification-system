@@ -3,7 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>チャイム設定 - 入室通知システム</title>
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <link rel="manifest" href="manifest.json">
+    <link rel="apple-touch-icon" href="logo.png">
+    <title>スクールチャイム</title>
     <style>
         * {
             margin: 0;
@@ -1221,6 +1225,8 @@
             ensureAudioContext();
             // バックグラウンドでもオーディオを維持
             startSilentAudio();
+            // 画面スリープ防止
+            requestWakeLock();
 
             isChimeActive = true;
             localStorage.setItem('chimeActive', 'true');
@@ -1251,6 +1257,7 @@
                 schedulerInterval = null;
             }
             stopSilentAudio();
+            releaseWakeLock();
             isChimeActive = false;
             localStorage.setItem('chimeActive', 'false');
             updateToggleButton();
@@ -1433,6 +1440,45 @@
             return div.innerHTML;
         }
 
+        // ===== PWA・バックグラウンド維持 =====
+
+        // Service Worker登録
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('chime-sw.js').catch(err => {
+                console.warn('Service Worker登録失敗:', err);
+            });
+        }
+
+        // Wake Lock（画面スリープ防止）
+        let wakeLock = null;
+
+        async function requestWakeLock() {
+            if (!('wakeLock' in navigator)) return;
+            try {
+                wakeLock = await navigator.wakeLock.request('screen');
+                wakeLock.addEventListener('release', () => {
+                    // 解除されたら再取得を試みる
+                    if (isChimeActive) requestWakeLock();
+                });
+            } catch (e) {
+                console.warn('Wake Lock取得失敗:', e);
+            }
+        }
+
+        function releaseWakeLock() {
+            if (wakeLock) {
+                wakeLock.release();
+                wakeLock = null;
+            }
+        }
+
+        // AudioContextの定期的な維持（30秒ごとに状態チェック）
+        setInterval(() => {
+            if (isChimeActive && audioContext && audioContext.state === 'suspended') {
+                audioContext.resume();
+            }
+        }, 30000);
+
         // ===== 初期化 =====
 
         document.addEventListener('DOMContentLoaded', () => {
@@ -1466,8 +1512,8 @@
                 if (audioContext && audioContext.state === 'suspended') {
                     audioContext.resume();
                 }
-                // 無音再生が停止していたら再開
                 startSilentAudio();
+                requestWakeLock();
                 checkAndPlayChime();
                 updateStatusUI();
             }
