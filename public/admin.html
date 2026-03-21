@@ -248,6 +248,7 @@
                     <a href="entry.html" class="btn btn-primary" style="text-decoration: none; display: inline-block;">生徒入室画面</a>
                     <a href="chime.html" class="btn btn-primary" style="text-decoration: none; display: inline-block;">チャイム設定</a>
                     <button class="btn btn-primary" onclick="printCards()">カード印刷</button>
+                    <button class="btn btn-primary" onclick="document.getElementById('emailSettingsSection').scrollIntoView({behavior:'smooth'})">メール設定</button>
                     <button class="btn btn-secondary" onclick="logout()">ログアウト</button>
                 </div>
             </div>
@@ -311,7 +312,7 @@
             <div id="studentsTable"></div>
         </div>
 
-        <div class="card">
+        <div class="card" id="emailSettingsSection">
             <h2 style="margin-bottom: 20px;">メール通知設定</h2>
             <p style="color: #666; font-size: 14px; margin-bottom: 15px;">
                 入室・退室時に保護者に送信されるメールの内容をカスタマイズできます。<br>
